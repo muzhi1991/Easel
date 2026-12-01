@@ -109,7 +109,7 @@ def test_supervisor_saves_without_consuming_browser_stream(api, monkeypatch):
     monkeypatch.setattr(web, '_harness_settings', lambda: {})
     monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
     seen = []
-    async def run(req, sk, content, system, emit):
+    async def run(req, sk, content, system, emit, *, run):
         # The user's message must be committed before execution starts.
         saved = web._conversations().get('shared_old')
         seen.append((saved['messages'], req.persona, req.thinking, sk))
@@ -138,7 +138,7 @@ def test_legacy_stream_never_creates_shared_history(api, monkeypatch):
     monkeypatch.setattr(web, '_chat_backend', lambda _: 'api')
     monkeypatch.setattr(web, '_harness_settings', lambda: {})
     monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
-    async def run(req, sk, content, system, emit):
+    async def run(req, sk, content, system, emit, *, run):
         emit('token', 'legacy answer')
     monkeypatch.setattr(web, '_run_direct_chat', run)
     async def scenario():
@@ -193,3 +193,15 @@ def test_old_database_migrates_summaries_without_losing_history(tmp_path):
     edited = migrated.patch(original['id'], 7, {'title': 'renamed'})
     assert migrated.list()[0]['title'] == edited['title']
     assert migrated.page(original['id'])['messages'] == original['messages']
+
+def test_duplicate_job_does_not_lock_an_unstarted_shared_conversation(api, monkeypatch):
+    saved = api.post('/api/conversations', json=conversation()).json()
+    before = api.get('/api/conversations/shared_old').json()
+    monkeypatch.setattr(web, '_chat_backend', lambda _: 'api')
+    monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
+    run = web.DirectChatRun(web.SESSIONS_DIR / 'runs.sqlite3')
+    asyncio.run(run.create('duplicate', 'another'))
+    reply = api.post('/api/chat/stream', json={'conversationId': saved['id'], 'sessionId': 'old',
+                     'revision': 1, 'turnId': 'duplicate', 'message': 'hello'})
+    assert reply.status_code == 409
+    assert api.get('/api/conversations/shared_old').json() == before

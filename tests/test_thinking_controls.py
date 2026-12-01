@@ -73,12 +73,20 @@ def test_rpc_uses_supported_session_patch():
 
 
 def test_nonstream_chat_passes_override(monkeypatch):
-    calls = []
-    monkeypatch.setattr(web, '_chat_message', lambda req: req.message)
-    monkeypatch.setattr(web, 'run_agent_sync', lambda *args: calls.append(args) or 'ok')
+    captured = []
+    async def stream(req):
+        captured.append(req)
+        async def events():
+            yield {"event": "token", "data": '"ok"'}
+        return SimpleNamespace(body_iterator=events())
+    async def status(turn):
+        return {"state": "succeeded"}
+    monkeypatch.setattr(web, '_chat_backend', lambda _: 'openclaw')
+    monkeypatch.setattr(web, 'api_chat_stream', stream)
+    monkeypatch.setattr(web, 'api_chat_job_status', status)
     result = asyncio.run(web.api_chat(web.ChatRequest(message='hi', sessionId='test', thinking='low')))
-    assert result == {'response': 'ok'}
-    assert calls[0][-2:] == ('test', 'low')
+    assert result == {'response': 'ok', 'sessionKey': 'test', 'turnId': captured[0].turnId}
+    assert captured[0].thinking == 'low'
 
 
 def test_save_failure_is_not_reported_as_success(monkeypatch):
