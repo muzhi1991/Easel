@@ -3,6 +3,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import MessageBubble from './MessageBubble';
 import QuestionCards from './QuestionCards';
 import BrushEntry from './BrushEntry';
+import RunRecovery from './RunRecovery';
 import type { ChatSession, ChatMessage, StreamState } from '../lib/store';
 import { historyEnd } from '../lib/sessionHistory';
 import { uploadFiles, adoptOversize } from '../lib/api';
@@ -368,6 +369,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
           {isStreaming && (stream!.questions?.length ?? 0) > 0 && (
             <QuestionCards questions={stream!.questions || []} onDone={(qid) => onQuestionAnswered?.(qid)} onClosed={onQuestionClosed} />
           )}
+          {session.pendingTurnId && <RunRecovery key={session.pendingTurnId} turnId={session.pendingTurnId} />}
         </div>
       </div>
 

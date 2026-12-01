@@ -47,7 +47,7 @@ def test_manual_lock_survives_auto_finish_and_next_turn(tmp_path):
 
 @pytest.mark.parametrize('clean,manual', [(True, False), (False, False), (True, True)])
 def test_supervisor_applies_only_completed_artifact_and_cleans_capability(client, monkeypatch, clean, manual):
-    async def run(req, sk, content, system, emit):
+    async def run(req, sk, content, system, emit, *, run):
         token = next(iter(web._NAMING_TURNS))
         web._name_current_turn(token, web.NamingRequest(title='成果标题', mode='artifact'))
         if manual:

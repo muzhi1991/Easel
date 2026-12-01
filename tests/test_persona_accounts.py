@@ -135,7 +135,7 @@ def test_transfer_continuation_seeds_history_and_uses_saved_persona(monkeypatch)
     monkeypatch.setattr(web, '_harness_settings', lambda: {})
     monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
     seen = []
-    async def run(req, sk, content, system, emit):
+    async def run(req, sk, content, system, emit, *, run):
         seen.append((req.persona, system, account_scope.persona()))
         emit('token', '续写')
     monkeypatch.setattr(web, '_run_direct_chat', run)

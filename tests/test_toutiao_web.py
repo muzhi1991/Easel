@@ -40,6 +40,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(web, "LOGIN_PROCESSES", {})
     with web._WHOAMI_LOCK:
         web._WHOAMI_CACHE.clear()
+        web._WHOAMI_FAILURES.clear()
     # TrustedHostMiddleware 只放行 localhost/127.0.0.1（TestClient 默认的 testserver 会被判
     # Invalid host header），local_write_guard 又会把非本机来源的写请求判 403——三件套都要给。
     local = "http://127.0.0.1:7860"
@@ -86,6 +87,7 @@ def test_login_dispatch_uses_toutiao_login_subcommand(monkeypatch, client):
     assert Path(cmd[1]).as_posix().endswith(SCRIPT_SUFFIX), cmd
     assert cmd[2] == "login", cmd
     assert "--qr-out" in cmd and "--status-file" in cmd, cmd
+    assert "--headed" in cmd, "头条扫码后需在可见窗口完成手机号绑定"
     assert str(web.LOGIN_DIR / "toutiao.png") in cmd, cmd
     assert str(web.LOGIN_DIR / "toutiao.json") in cmd, cmd
 

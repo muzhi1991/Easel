@@ -1,3 +1,5 @@
+import { parsePersonas } from './personas';
+
 function getBasePath(): string {
   const path = window.location.pathname;
   const cleaned = path.replace(/\/index\.html$/, '').replace(/\/$/, '');
@@ -36,6 +38,16 @@ export const deleteMediaProvider = (id: string) =>
 export const probeMediaProvider = (id: string) =>
   request<{ ok: boolean; detail: string }>(`/api/settings/media/${encodeURIComponent(id)}/probe`, { method: 'POST' });
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
   // 全部是动态应用接口（登录态/数据等），禁止浏览器 HTTP 缓存——否则 /api/accounts 等可能被启发式
   // 缓存住旧响应（曾表现为“扫码登录后卡片仍显示未登录”）。调用方可用 options.cache 覆盖。
@@ -49,7 +61,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     } catch {
       /* 响应体不是 JSON，忽略 */
     }
-    throw new Error(detail || `请求失败（${res.status} ${res.statusText}）`);
+    throw new ApiError(detail || `请求失败（${res.status} ${res.statusText}）`, res.status);
   }
   return res.json() as Promise<T>;
 }
@@ -67,6 +79,7 @@ export interface HarnessSettingsResponse {
   models: Record<string, string>;
   sandbox: string;
   codex_auto_approve: boolean;
+  codex_effort?: string;
   locked: boolean;
   agents: { id: string; label: string; protocol: string; installed: boolean; install_hint: string }[];
 }
@@ -79,17 +92,70 @@ export interface HarnessModel {
   id: string;
   label: string;
   default: boolean;
+  efforts?: string[];
+  defaultEffort?: string;
+  inputModalities?: string[];
 }
 
 export function fetchHarnessModels(runtime: string): Promise<{ runtime: string; models: HarnessModel[] }> {
   return request(`/api/settings/harness/models/${encodeURIComponent(runtime)}`, { method: 'POST' });
 }
 
-export function saveHarnessSettings(runtime: string, model: string, sandbox: string, codexAutoApprove?: boolean): Promise<HarnessSettingsResponse> {
+export function saveHarnessSettings(runtime: string, model: string, sandbox: string, codexAutoApprove?: boolean, codexEffort?: string): Promise<HarnessSettingsResponse> {
   return request('/api/settings/harness', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ runtime, model, sandbox, codex_auto_approve: codexAutoApprove }),
+    body: JSON.stringify({ runtime, model, sandbox, codex_auto_approve: codexAutoApprove, codex_effort: codexEffort }),
+  });
+}
+
+export interface CodexStatus {
+  state: 'authenticated' | 'unauthenticated' | 'external' | 'unknown';
+  authType?: string;
+  windows: { window: string; usedPercent: number; windowDurationMins?: number; resetsAt?: number }[];
+  quotaNote?: string;
+  error?: { code: string; message: string };
+}
+
+export function fetchCodexStatus(): Promise<CodexStatus> {
+  return request('/api/settings/harness/codex/status');
+}
+
+export interface CodexLoginState {
+  id?: string;
+  state: 'idle' | 'starting' | 'pending' | 'success' | 'failed' | 'expired' | 'cancelled' | 'logging_out' | 'logged_out' | 'unknown';
+  method?: 'browser' | 'device';
+  authUrl?: string;
+  userCode?: string;
+  message?: string;
+}
+
+export function fetchCodexLogin(): Promise<CodexLoginState> {
+  return request('/api/settings/harness/codex/login');
+}
+
+export function startCodexLogin(method: 'browser' | 'device'): Promise<CodexLoginState> {
+  return request('/api/settings/harness/codex/login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method }),
+  });
+}
+
+export function cancelCodexLogin(id: string): Promise<CodexLoginState> {
+  return request('/api/settings/harness/codex/login/cancel', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+  });
+}
+
+export function logoutCodex(): Promise<CodexLoginState> {
+  return request('/api/settings/harness/codex/logout', { method: 'POST' });
+}
+
+export function probeCodex(model: string, effort: string): Promise<{
+  ok: boolean; model?: string; elapsedMs?: number; error?: { code: string; message: string };
+}> {
+  return request('/api/settings/harness/codex/probe', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, effort }),
   });
 }
 
@@ -203,7 +269,7 @@ export function fetchStatus(): Promise<StatusResponse> {
 }
 
 export function fetchPersonas(): Promise<PersonaItem[]> {
-  return request<PersonaItem[]>('/api/personas');
+  return request<unknown>('/api/personas').then(parsePersonas);
 }
 
 export function fetchPersonaDetail(name: string): Promise<PersonaDetail> {
@@ -350,9 +416,9 @@ export function deleteSchedule(id: string): Promise<{ ok: boolean }> {
 
 // ---- 选题库 ----
 export interface Idea {
-  id: string; title: string; note: string; source: string; status: string; created: number;
+  id: string; title: string; note: string; source: string; source_url?: string; status: string; created: number;
 }
-export type IdeaInput = { title: string; note?: string; source?: string; status?: string };
+export type IdeaInput = { title: string; note?: string; source?: string; source_url?: string; status?: string };
 export function fetchIdeas(): Promise<Idea[]> { return request('/api/ideas'); }
 export function createIdea(item: IdeaInput): Promise<Idea> {
   return request('/api/ideas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item) });
@@ -901,6 +967,27 @@ export function streamChat(
   return controller;
 }
 
+/** Persisted state is historical evidence, not a worker liveness check. */
+export interface ChatRun {
+  turn_id: string;
+  tracking: 'persisted' | 'legacy';
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'unknown';
+  backend?: string;
+  version?: number;
+  can_resume: false;
+}
+
+export function fetchChatRun(turnId: string, signal?: AbortSignal): Promise<ChatRun> {
+  return request(`/api/chat/jobs/${encodeURIComponent(turnId)}`, { signal });
+}
+
+export function updateChatRun(turnId: string, action: 'reconcile' | 'cancel-queued', version: number): Promise<ChatRun> {
+  return request(`/api/chat/jobs/${encodeURIComponent(turnId)}/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expected_version: version }),
+  });
+}
+
 /** 取某会话最近一轮的完整结果（SSE 断线后据此取回）。 */
 export function fetchLastTurn(sessionId: string, turnId?: string): Promise<{ status: string; text: string; turn_id?: string }> {
   const query = turnId ? `?turn_id=${encodeURIComponent(turnId)}` : '';
@@ -1086,6 +1173,8 @@ export interface LocalAgentInfo {
   openclawProvider: string | null;
   configProvider?: string | null;
   supported: boolean;
+  /** Independent execution engine; supported/configured still refer to OpenClaw providers. */
+  nativeRuntime?: string | null;
   configured: boolean;
   active?: boolean;
   currentModel?: string;

@@ -21,6 +21,7 @@ import OnboardingWizard from './components/OnboardingWizard';
 import SettingsPanel from './components/SettingsPanel';
 import { fetchStatus, fetchPersonas, streamChat, fetchLastTurn, stopChat } from './lib/api';
 import type { PersonaItem, UploadedFile, ChatQuestion } from './lib/api';
+import { availablePersona, parsePersonas } from './lib/personas';
 import { questionStatus } from './lib/api';
 import { deleteSession as deleteRemoteSession } from './lib/api';
 import {
@@ -59,15 +60,18 @@ function onboardingSeen(): boolean {
 export default function App() {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [personas, setPersonas] = useState<PersonaItem[]>([]);
+  const [personasLoaded, setPersonasLoaded] = useState(false);
   const personaRequestId = useRef(0);
   const refreshPersonas = useCallback(async () => {
     const id = ++personaRequestId.current;
     const list = await fetchPersonas();
     if (personaRequestId.current !== id) return null;
     setPersonas(list);
+    setPersonasLoaded(true);
     return list;
   }, []);
-  const [selectedPersona, setSelectedPersona] = useState(() => sessionStorage.getItem(SELECTED_PERSONA_KEY) || '');
+  const [requestedPersona, setSelectedPersona] = useState(() => sessionStorage.getItem(SELECTED_PERSONA_KEY) || '');
+  const selectedPersona = availablePersona(requestedPersona, personasLoaded ? personas : null);
   const [sessions, setSessions] = useState<ChatSession[]>(() => loadSessions());
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [gatewayStatus, setGatewayStatus] = useState('connecting');
@@ -198,7 +202,12 @@ export default function App() {
       .then(([data, boot, list]) => {
         if (!active) return;
         const current = personaRequestId.current === initialPersonaRequest;
-        if (list === null && current) setPersonas(data.personas || []);
+        if (list === null && current) {
+          try {
+            setPersonas(parsePersonas(data.personas));
+            setPersonasLoaded(true);
+          } catch { /* 未验证的响应不能作为空画像列表。 */ }
+        }
         setGatewayStatus(data.gateway ? 'connected' : 'disconnected');
         setApiDirect(data.transport === 'api');
         setAgentRuntime(data.runtime || 'openclaw');
@@ -661,7 +670,7 @@ export default function App() {
           } else {
             appendAssistant(sessionId, {
               role: 'assistant',
-              content: '上一轮任务记录已失效，无法继续恢复。请重新发送上一条消息。',
+              content: '上一轮任务记录不可恢复，执行结果尚未确认。请先检查已有结果及外部操作记录，再决定是否发起新任务。',
             });
           }
           clearStream(sessionId);
@@ -669,7 +678,7 @@ export default function App() {
         }).catch(() => {
           if (streamAcc.current[sessionId] !== owner) return;
           appendAssistant(sessionId, {
-            role: 'assistant', content: '上一轮任务记录已失效，请重新发送上一条消息。',
+            role: 'assistant', content: '暂时无法读取上一轮结果。请先核验已有结果，不要直接重复执行外部操作。',
           });
           clearStream(sessionId);
         });
@@ -706,6 +715,10 @@ export default function App() {
     if (!cur || !historyReady || !navigator.onLine || !historyVerified) return false;
     if (cur.source === 'server' && (!cur.historyLoaded || historyEnd(cur) !== cur.messageCount)) return false;
     if (cur.pendingTurnId) { setHistoryError('此会话正在回复中，请等待完成或先停止。'); return false; }
+    if (cur.persona && personasLoaded && !availablePersona(cur.persona, personas)) {
+      setHistoryError('原画像已不存在。请先将会话复制到目标画像，以使用对应的发布账号。');
+      return false;
+    }
     historyBusy.current.add(sessionId);
     try {
       if (cur.source === 'server') cur = await ensureSharedSession(cur);
@@ -737,7 +750,7 @@ export default function App() {
       void refreshShared().catch(reportHistoryError);
       return false;
     } finally { historyBusy.current.delete(sessionId); }
-  }, [historyReady, historyVerified, startStream, reportHistoryError, refreshShared]);
+  }, [historyReady, historyVerified, startStream, reportHistoryError, refreshShared, personasLoaded, personas]);
 
   const handleSendMessage = useCallback((sessionId: string, displayText: string, attachments?: UploadedFile[]) => {
     return sendUserAndStream(sessionId, displayText, attachments);
@@ -957,10 +970,9 @@ export default function App() {
 
   // 画像删除完成：刷新列表 + 若删的是当前选中的则清空选择
   const handleProfileDeleted = useCallback((name: string) => {
-    refreshPersonas().then((list) => {
-      if (list === null) return;
-      setSelectedPersona((cur) => (cur === name ? '' : cur));
-    }).catch(() => {});
+    setPersonas((list) => list.filter((p) => p.name !== name));
+    setSelectedPersona((cur) => (cur === name ? '' : cur));
+    void refreshPersonas().catch(() => {});
   }, [refreshPersonas]);
 
   // 流式生命周期在 App，页面切换随意——ChatPage 可自由卸载/重挂，回来从 props 读流式态即可。
@@ -1041,7 +1053,7 @@ export default function App() {
       case 'accounts':
         return <AccountsPage key={selectedPersona} persona={selectedPersona} />;
       case 'profile':
-        return <ProfilePage persona={selectedPersona} onUsePersona={handlePersonaChange} onNewProfile={() => setShowWizard(true)} onDeleted={handleProfileDeleted} />;
+        return <ProfilePage persona={selectedPersona} onUsePersona={handlePersonaChange} onNewProfile={() => setShowWizard(true)} onDeleted={handleProfileDeleted} loadPersonas={refreshPersonas} />;
       default:
         return null;
     }

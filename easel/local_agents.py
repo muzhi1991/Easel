@@ -47,6 +47,7 @@ KNOWN_AGENT_CLIS: tuple[dict[str, object], ...] = (
         "commands": ("codex",),
         "openclaw_provider": None,
         "config_provider": None,
+        "native_runtime": "codex",
         "login_hint": "复用本机 Codex 登录；选择 GPT 模型后接入，无需填写 API Key。",
     },
     {
@@ -158,7 +159,8 @@ def detect_local_agents() -> list[dict[str, object]]:
       installed             是否在 PATH 上找到
       command / path        命中的可执行名与绝对路径
       openclaw_provider     底座的 provider id（None = 无原生后端）
-      usable_without_key    True 表示「装了就能不填 API key 用」（需 provider 且已接入）
+      supported / usableWithoutKey 仅指 OpenClaw 的 CLI provider 路径，不验证登录
+      nativeRuntime         可另行选择的 Easel 独立执行引擎；不表示已配置或已登录
       configured            该 provider 是否已出现在 openclaw.json 里
       login_hint            给用户的一句话说明
     """
@@ -193,7 +195,7 @@ def detect_local_agents() -> list[dict[str, object]]:
             models = capability["models"]
             extra = status(config)
             is_configured = extra.pop("configured")
-            hint = hint if capability["supported"] else capability["reason"]
+            hint = (hint if capability["supported"] else capability["reason"]) + " 独立 Codex 引擎可在 codex login 后使用。"
         out.append({
             "id": spec["id"],
             "label": spec["label"],
@@ -204,6 +206,7 @@ def detect_local_agents() -> list[dict[str, object]]:
             "openclawProvider": provider,
             "configProvider": config_provider,
             "supported": provider is not None,
+            "nativeRuntime": spec.get("native_runtime"),
             "configured": is_configured,
             "usableWithoutKey": bool(installed and provider is not None),
             "loginHint": hint,

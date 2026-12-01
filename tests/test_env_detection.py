@@ -59,7 +59,7 @@ def fake_playwright(tmp_path, monkeypatch):
         "from types import SimpleNamespace\n"
         "from contextlib import contextmanager\n"
         "@contextmanager\ndef sync_playwright():\n"
-        f" yield SimpleNamespace(chromium=SimpleNamespace(executable_path={str(binary)!r}))\n"
+        f" yield SimpleNamespace(chromium=SimpleNamespace(executable_path={str(binary)!r}, launch=lambda **kw: SimpleNamespace(version='test', close=lambda: None)))\n"
     )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     return binary
@@ -86,4 +86,5 @@ def test_headless_shell_directory_is_not_installed_binary(tmp_path):
     tool = next(t for t in install_tool.TOOLS if t.id == "shell")
     assert install_tool.check_tool(tool, sys.executable, str(tmp_path))["state"] == "missing"
     (cache / "chrome-headless-shell").touch()
-    assert install_tool.check_tool(tool, sys.executable, str(tmp_path))["state"] == "ok"
+    # An empty placeholder still cannot execute or match the renderer version.
+    assert install_tool.check_tool(tool, sys.executable, str(tmp_path))["state"] == "missing"
