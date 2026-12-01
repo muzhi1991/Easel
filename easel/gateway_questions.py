@@ -146,12 +146,9 @@ class GatewayUnsupportedError(GatewayQuestionError):
 
 # --- device identity -------------------------------------------------------
 
-# Device identity file written by OpenClaw's loadOrCreateDeviceIdentity
-# (state/identity/device.json): {version, deviceId, publicKeyPem,
-# privateKeyPem, createdAtMs}. This is the authoritative store in current
-# OpenClaw; the legacy `device_identities` DB table is vestigial (present in
-# the DDL but no longer populated), which is why reading it raised
-# "no primary device identity in gateway db" on 2026.9.4.
+# OpenClaw keeps the CLI identity in the profile's client credential store.
+# Earlier releases used a JSON file or the gateway state database.
+CLIENT_CREDENTIAL_DB = PROFILE_DIR / "client" / "credentials.sqlite"
 DEVICE_IDENTITY_FILE = PROFILE_STATE_DIR / "identity" / "device.json"
 
 _DEVICE_CACHE: dict | None = None
@@ -171,7 +168,7 @@ def _raw_pubkey_b64url(public_key_pem: str) -> str:
 
 
 def _load_device_from_file() -> dict | None:
-    """Load identity from state/identity/device.json (current OpenClaw store).
+    """Load identity from the pre-migration state/identity/device.json.
 
     Under Easel's gateway config (auth.mode=none, loopback) the operator token
     is not required — silent local pairing accepts an empty token — so we do
@@ -196,16 +193,11 @@ def _load_device_from_file() -> dict | None:
     }
 
 
-def _load_device_from_db() -> dict | None:
-    """Legacy fallback: read identity from the device_identities DB table.
-
-    Populated by older OpenClaw builds (~2026.9.2) that had not yet moved the
-    identity to a file. Returns None when the table/rows are absent so the file
-    loader stays the primary path.
-    """
-    if not PROFILE_DB.is_file():
+def _load_device_from_db(database: Path, *, legacy: bool = False) -> dict | None:
+    """Read only the primary identity. Legacy gateway DBs also own pairing data."""
+    if not database.is_file():
         return None
-    con = sqlite3.connect(f"file:{PROFILE_DB}?mode=ro", uri=True)
+    con = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         cur = con.cursor()
         try:
@@ -218,35 +210,38 @@ def _load_device_from_db() -> dict | None:
         if not row:
             return None
         device_id, public_key_pem, private_key_pem = row
-        cur.execute(
-            "SELECT token FROM device_auth_tokens WHERE device_id=? AND role='operator'",
-            (device_id,))
-        tok = cur.fetchone()
-        cur.execute(
-            "SELECT public_key FROM device_pairing_paired WHERE device_id=?",
-            (device_id,))
-        prow = cur.fetchone()
+        # The loopback gateway authenticates this connection by signature.
+        # The client DB has no gateway pairing table. Origin-bound auth tokens
+        # belong to OpenClaw and must not be sent as shared gateway tokens.
+        tok = prow = None
+        if legacy:
+            tok = cur.execute(
+                "SELECT token FROM device_auth_tokens WHERE device_id=? AND role='operator'",
+                (device_id,)).fetchone()
+            prow = cur.execute(
+                "SELECT public_key FROM device_pairing_paired WHERE device_id=?",
+                (device_id,)).fetchone()
     finally:
         con.close()
-    raw_pub = prow[0] if prow else _raw_pubkey_b64url(public_key_pem)
     return {
         "device_id": device_id,
         "private_key_pem": private_key_pem,
-        "public_key": raw_pub,
+        "public_key": prow[0] if prow else _raw_pubkey_b64url(public_key_pem),
         "token": tok[0] if tok else "",
     }
 
 
 def _load_device() -> dict:
-    """Load the CLI device identity (file first, legacy DB table as fallback)."""
+    """Load the profile CLI identity, preferring the migrated client store."""
     global _DEVICE_CACHE
     with _DEVICE_LOCK:
         if _DEVICE_CACHE is not None:
             return _DEVICE_CACHE
-        dev = _load_device_from_file() or _load_device_from_db()
+        dev = (_load_device_from_db(CLIENT_CREDENTIAL_DB) or _load_device_from_file()
+               or _load_device_from_db(PROFILE_DB, legacy=True))
         if dev is None:
             raise GatewayQuestionError(
-                f"no device identity found (looked in {DEVICE_IDENTITY_FILE} "
+                f"no device identity found (looked in {CLIENT_CREDENTIAL_DB}, {DEVICE_IDENTITY_FILE} "
                 f"and {PROFILE_DB}); run the gateway once to create it")
         _DEVICE_CACHE = dev
         return _DEVICE_CACHE
