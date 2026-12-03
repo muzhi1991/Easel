@@ -16,6 +16,7 @@ openai-transcription = "easel_media_adapters.openai:OpenAITranscriptionAdapter"
 h3-video = "easel_media_adapters.h3:H3Adapter"
 rapidocr = "easel_media_adapters.rapidocr:RapidOCRAdapter"
 openai-speech = "easel_media_adapters.speech:OpenAISpeechAdapter"
+codex-image = "easel_media_adapters.codex_image:CodexImageAdapter"
 openai-image = "easel_media_adapters.image:OpenAIImageAdapter"
 yue2-music = "easel_media_adapters.yue2:YuE2Adapter"
 

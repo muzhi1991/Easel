@@ -6,12 +6,12 @@
 | **所属层** | produce |
 | **来源** | Easel 自研 |
 | **参考** | OpenAI Images API（/images/generations、/images/edits、/images/variations）；apimart.ai 异步图片任务 API |
-| **功能描述** | 通用 AI 生图：文生图 / 图生图（图像编辑）/ 图像变体，OpenAI 兼容同步 + apimart 异步双模式自动检测 |
-| **核心脚本** | `skills/shared/scripts/ai_image.py`（纯标准库 urllib/http，无第三方依赖） |
+| **功能描述** | 通用 AI 生图：文生图 / 图生图（图像编辑）/ 图像变体，设置页媒体实例（含 Codex OAuth）、OpenAI 兼容同步及 apimart 异步接口 |
+| **核心脚本** | `skills/shared/scripts/ai_image.py`（项目虚拟环境） |
 | **子命令** | text2img / img2img / variations / check |
-| **配置** | `.env` 三项：IMG_BASE_URL / IMG_MODEL / IMG_API_KEY（含 OPENAI_* 等别名），用户自备 key |
+| **配置** | `.env` 三项：IMG_BASE_URL / IMG_MODEL / IMG_API_KEY（含 OPENAI_* 等别名），旧接口使用 key，订阅实例使用 Easel OpenClaw 的 Codex OAuth |
 | **profile_aware** | true |
-| **自包含** | 需用户配置图像生成 API（OpenAI 兼容 或 apimart） |
+| **自包含** | 使用设置页媒体实例或旧 IMG_* 配置 |
 
 > 创建时间: 2026-07-23
 > 用途: 补齐 produce 层通用 AI 生图能力（区别于电商专用 ecom-details-image 与 HTML 渲染类 card-*）
