@@ -135,8 +135,9 @@ class MediaRuntime:
             from .rapidocr import RapidOCRAdapter
             from .speech import OpenAISpeechAdapter
             from .yue2 import YuE2Adapter
+            from .codex_image import CodexImageAdapter
             from .image import OpenAIImageAdapter
-            adapters = {"openai-image": OpenAIImageAdapter(), "qwen-asr-aligner": QwenAdapter(), "openai-transcription": OpenAITranscriptionAdapter(), "h3-video": H3Adapter(), "rapidocr": RapidOCRAdapter(), "openai-speech": OpenAISpeechAdapter(), "yue2-music": YuE2Adapter()}
+            adapters = {"codex-image": CodexImageAdapter(), "openai-image": OpenAIImageAdapter(), "qwen-asr-aligner": QwenAdapter(), "openai-transcription": OpenAITranscriptionAdapter(), "h3-video": H3Adapter(), "rapidocr": RapidOCRAdapter(), "openai-speech": OpenAISpeechAdapter(), "yue2-music": YuE2Adapter()}
             for entry in importlib.metadata.entry_points(group="easel.media_adapters"):
                 if entry.name not in adapters:
                     adapters[entry.name] = entry.load()()

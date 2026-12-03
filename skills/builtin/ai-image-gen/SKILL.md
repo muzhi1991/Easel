@@ -1,14 +1,14 @@
 ---
 name: ai-image-gen
-description: "通用 AI 生图：文生图 / 图生图 / 图像变体。当用户说 AI 生图、AI 画图、文生图、图生图、生成图片、生成配图、图像生成、AI 出图、AI 作图、换图、改图、图像编辑、给我画一张、生成一张图 时使用。支持 OpenAI 兼容 API 与 apimart 异步 API，用户自备 API key。"
+description: "通用 AI 生图：文生图 / 图生图 / 图像变体。当用户说 AI 生图、AI 画图、文生图、图生图、生成图片、生成配图、图像生成、AI 出图、AI 作图、换图、改图、图像编辑、给我画一张、生成一张图 时使用。使用设置页的默认生图实例，支持 ChatGPT 订阅。"
 layer: produce
 ---
 
 # ai-image-gen Skill
 
-> 通用 AI 文生图 / 图生图 / 图像变体。用户自备图像生成 API key（OpenAI 兼容 或 apimart 异步），产物写入 `outputs/`。
+> 通用 AI 文生图 / 图生图 / 图像变体。使用已配置的生图实例，产物写入 `outputs/`。
 
-调用共享脚本 `skills/shared/scripts/ai_image.py`（纯标准库，无第三方依赖）。
+调用共享脚本 `skills/shared/scripts/ai_image.py`（使用项目 .venv）。
 本 SKILL 不索要、不回显、不写入、不提交任何真实 API key —— key 只存在于用户自己的 `.env`。
 
 ## 边界（和相邻 SKILL 区分）
@@ -26,12 +26,9 @@ layer: produce
 
 ### 模型选择规则
 
-- 用户明确指定模型时优先遵从；未指定时使用 image 默认实例（本部署默认 GPT Image Flare）。用 `--provider <实例ID>` 只影响本次任务，不修改全局默认。
-- Flare 返回明确额度耗尽标记 `IMAGE_QUOTA_EXHAUSTED` 时，可改用已配置的自部署 Qwen Image，并告知用户实际模型。普通429限流、超时、网络错误或提交状态未知不等于额度不足，不重交或自动切换。
-- 用户要求更多图片做对比时，可用同一需求同时调用 Flare 和自部署 Qwen；分别指定实例、输出文件名并标注模型。不因普通生图请求擅自生成多份。
-- 用户对质量不满意或明确要求重新生成，且未指定模型时，优先 GPT Image Sunburst；这是用户发起的新一轮生成，保留原图。传输故障后的恢复不属于质量重跑。
-- 通过查询结果的模型名匹配实例 ID，不假定固定 ID；所需模型未配置就说明。Qwen 支持文生图及普通单图编辑；编辑前确认实例 supports_edit，不得丢掉参考图改成文生图。文生图对比使用1024x1024、每次1张；Qwen 不传 quality 或 mask，不用于多参考图任务。
-- 参数和能力以实例为准：`supports_edit=false` 不调用 img2img；模型名不能代替实际效果验证。失败不循环重试；Sunburst失败也不要自动再换一圈。
+- 普通生图和重跑均使用设置页默认实例；用户指定其他模型时用 `--provider` 选择已配置实例。对比图按用户要求分别生成并标明实际模型。
+- 订阅实例通过 Easel 的 OpenClaw profile 调用 Codex OAuth。使用项目虚拟环境执行共享脚本，以便写入可回传的图片文件。实际尺寸以输出文件为准。
+- 编辑前检查 `supports_edit`；订阅支持单图编辑，不能传 mask。超时或提交状态未知时不自动重交；需要切换供应商时向用户说明。
 
 没有 image 默认实例时沿用 `.env` 的 `IMG_BASE_URL`、`IMG_MODEL`、`IMG_API_KEY`。显式 `--provider legacy` 也可调用该旧配置；OpenAI 兼容走同步接口，apimart 走异步接口。
 
@@ -40,7 +37,7 @@ layer: produce
 ### 1. 先确认配置（离线，不发请求）
 
 ```bash
-python skills/shared/scripts/ai_image.py check
+.venv/bin/python skills/shared/scripts/ai_image.py check
 ```
 
 打印当前默认实例及能力；旧配置则打印脱敏配置和自动检测模式。可加 `--provider <实例ID>` 检查指定模型。**配置未就绪就不要往下走**，直接把缺什么、怎么配告诉用户。
@@ -50,7 +47,7 @@ python skills/shared/scripts/ai_image.py check
 先把用户诉求写成一条清晰的图像 Prompt（主体 + 风格 + 构图 + 光线 + 画质），再执行：
 
 ```bash
-python skills/shared/scripts/ai_image.py text2img \
+.venv/bin/python skills/shared/scripts/ai_image.py text2img \
   --prompt "一只戴墨镜的柴犬，扁平插画风，明亮撞色背景，高细节" \
   --size 1024x1024 --n 1 \
   --output outputs/主题名/ai-image
@@ -69,7 +66,7 @@ python skills/shared/scripts/ai_image.py text2img \
 基于一张输入图 + 指令生成新图（OpenAI 走 `/images/edits` multipart，可选 `--mask` 局部编辑；apimart 把输入图作参考图走生成端点）：
 
 ```bash
-python skills/shared/scripts/ai_image.py img2img \
+.venv/bin/python skills/shared/scripts/ai_image.py img2img \
   --prompt "把背景换成夜晚霓虹街道，保留主体" \
   --image path/to/input.png \
   --output outputs/主题名/edited.png
@@ -80,7 +77,7 @@ python skills/shared/scripts/ai_image.py img2img \
 由一张图生成多个变体：
 
 ```bash
-python skills/shared/scripts/ai_image.py variations \
+.venv/bin/python skills/shared/scripts/ai_image.py variations \
   --image path/to/input.png --n 3 \
   --output outputs/主题名/variations
 ```
