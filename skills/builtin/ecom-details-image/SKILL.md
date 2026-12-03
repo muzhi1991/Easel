@@ -51,7 +51,7 @@ layer: produce
 
 脚本是统一生图入口的薄封装，保留电商参数，不再自行选择模型、发送 HTTP、轮询或下载。执行前先切到运行时说明中的 Easel 项目根；读取 [ai-image-gen](../ai-image-gen/SKILL.md) 的配置与模型选择规则，查询 `.venv/bin/python -m easel.media providers`。不在技能目录放另一份 .env。
 
-默认使用设置页的生图实例；用户指定模型时通过 `--provider` 选择。模型对比和重跑遵循 ai-image-gen 的选择规则。
+默认使用设置页的生图实例；用户指定模型时通过 `--provider` 选择。模型对比和重跑遵循 ai-image-gen 的选择规则。执行工具返回进程 ID 时轮询原进程，在本轮拿到文件后再交付。
 
 ```bash
 python3 skills/builtin/ecom-details-image/scripts/generate_image.py --prompt "陶瓷杯商品主图，米白背景" --size 1:1 --output-dir outputs/陶瓷杯商品图
