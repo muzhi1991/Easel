@@ -14,7 +14,7 @@ for (const trigger of ['visibilitychange', 'online', 'pageshow', 'cancel']) {
   test(trigger === 'cancel' ? 'explicit cancellation prevents wake reconnection' : `wake via ${trigger} replaces stalled stream and resumes after last event without resubmitting`, async () => {
     const document = new EventTarget(); document.visibilityState = 'visible';
     const window = new EventTarget();
-    const requests = [], tokens = [], errors = [], activities = [];
+    const requests = [], tokens = [], errors = [], activities = [], connections = [];
     let done = 0;
     const streamChat = runInNewContext(outputText, {
       AbortController, TextDecoder, Date, Error, setTimeout, clearTimeout, document, window, BASE: '', agentSessionId: id => id,
@@ -30,7 +30,9 @@ for (const trigger of ['visibilitychange', 'online', 'pageshow', 'cancel']) {
         }}));
       },
     });
-    const ctl = streamChat('hello', undefined, 'session', text => tokens.push(text), () => done++, error => errors.push(error), undefined, status => activities.push(status), undefined, 'turn');
+    const ctl = streamChat('hello', undefined, 'session', text => tokens.push(text), () => done++, error => errors.push(error),
+      undefined, status => activities.push(status), undefined, 'turn', false, undefined, [], undefined, undefined,
+      undefined, undefined, replay => connections.push(replay));
     try {
       await tick();
       if (trigger === 'cancel') {
@@ -48,6 +50,7 @@ for (const trigger of ['visibilitychange', 'online', 'pageshow', 'cancel']) {
       assert.equal(requests[0].method, 'POST');
       assert.match(requests[1].url, /jobs\/turn\/stream\?after=1$/);
       assert.ok(activities.some(s => s.includes('已重新连接')));
+      assert.deepEqual(connections, [false, true]);
       assert.deepEqual(tokens, ['before','after']); assert.equal(done,1); assert.deepEqual(errors,[]);
       window.dispatchEvent(new Event('online')); await tick(); assert.equal(requests.length,2,'completed streams must remove wake listeners');
     } finally { ctl.abort(); }

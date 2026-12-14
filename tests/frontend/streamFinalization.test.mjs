@@ -15,7 +15,7 @@ function visit(node) {
 }
 visit(parsed);
 
-function setup() {
+function setup(overrides = {}) {
   const owner = { content: 'shown', thinking: 'thinking', steps: ['step'], questions: [{ id: 'question' }] };
   const streamAcc = { current: { session: owner } };
   const finalizers = { current: new Map() };
@@ -39,6 +39,7 @@ function setup() {
     },
     appendAssistant: (session, message) => messages.push({ session, message }),
     clearStream: session => { finalizers.current.delete(session); delete streamAcc.current[session]; },
+    ...overrides,
   };
   const output = ts.transpileModule(
     `const ${declarations.get('finalizeStream')}; const ${declarations.get('handleStopStream')}; ({finalizeStream,handleStopStream});`,
@@ -46,6 +47,24 @@ function setup() {
   ).outputText;
   return { ...runInNewContext(output, context), owner, streamAcc, typingBuf, finalizers,
     callbacks, messages, stops, document: context.document };
+}
+
+for (const result of ['stopped', 'missing', 'offline']) {
+  test(`server stop ${result} exposes recovery only for an unconfirmed stop`, async () => {
+    const cleared = [];
+    const state = setup({
+      sessionsRef: { current: [{ id: 'session', source: 'server' }] },
+      streamCtl: { current: { session: new AbortController() } },
+      stopChat: async () => {
+        if (result === 'offline') throw new Error('offline');
+        return { stopped: result === 'stopped' };
+      },
+      clearStream: (id, failed) => cleared.push([id, failed]),
+    });
+    state.handleStopStream('session');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(cleared, [['session', result !== 'stopped']]);
+  });
 }
 
 test('done then stop finalizes complete reply exactly once, without backend cancellation', () => {

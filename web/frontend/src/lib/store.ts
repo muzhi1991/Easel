@@ -34,6 +34,7 @@ export interface ChatSession {
 
 /** 进行中的流式状态（存于 App，不随页面切换/ChatPage 卸载而丢失）。 */
 export interface StreamState {
+  recovery?: 'replay' | 'manual';   // Replayed output may predate a restart.
   content: string;
   thinking: string;
   activity: string;

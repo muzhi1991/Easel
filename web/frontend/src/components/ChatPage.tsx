@@ -64,6 +64,8 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
   const isComposingRef = useRef(false);
 
   const isStreaming = !!stream;
+  // Initial activity also includes lock waits. Only fresh output rules out a queue.
+  const liveOutput = stream && !stream.recovery && (stream.content || stream.thinking || stream.questions.length);
   const waitingForHistory = session.source === 'server' && !!session.revision
     && (!session.historyLoaded || !session.messages.length && (session.messageCount || 0) > 0);
   const missingLatest = waitingForHistory || (session.source === 'server' && historyEnd(session) < (session.messageCount || 0));
@@ -369,7 +371,10 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
           {isStreaming && (stream!.questions?.length ?? 0) > 0 && (
             <QuestionCards questions={stream!.questions || []} onDone={(qid) => onQuestionAnswered?.(qid)} onClosed={onQuestionClosed} />
           )}
-          {session.pendingTurnId && <RunRecovery key={session.pendingTurnId} turnId={session.pendingTurnId} />}
+          {session.pendingTurnId && !waitingForHistory && !liveOutput && (
+            <RunRecovery key={`${session.pendingTurnId}:${stream?.recovery ?? 'new'}`}
+              turnId={session.pendingTurnId} streaming={isStreaming && stream?.recovery !== 'manual'} />
+          )}
         </div>
       </div>
 

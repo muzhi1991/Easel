@@ -158,6 +158,7 @@ def test_status_reads_do_not_infer_death_or_migrate_old_logs(sandbox):
     record = store.transition("other-process", expected_version=1, state="running", owner_id="other")
     status = sandbox.get("/api/chat/jobs/other-process").json()
     assert status["state"] == "running" and status["live_status"] == "not_checked"
+    assert status["local_supervisor"] is False
     assert store.get("other-process") == record
 
 
@@ -190,10 +191,12 @@ def test_live_lifecycle_cancellation_and_disconnect(sandbox, monkeypatch, stage)
                 await asyncio.wait_for(started.wait(), 2)
             store = RunStore(web.SESSIONS_DIR / "runs.sqlite3")
             assert store.get("turn").state == ("queued" if stage == "queued" else "running")
+            assert (await web.api_chat_job_status("turn"))["local_supervisor"] is True
             if stage == "disconnected":
                 await asyncio.wait_for(anext(response.body_iterator), 2)
                 await response.body_iterator.aclose()
                 assert not task.done()
+                assert (await web.api_chat_job_status("turn"))["local_supervisor"] is True
                 finish.set()
                 await asyncio.wait_for(task, 2)
                 assert store.get("turn").state == "succeeded"
@@ -207,6 +210,7 @@ def test_live_lifecycle_cancellation_and_disconnect(sandbox, monkeypatch, stage)
                     assert lock.locked()
                 else:
                     assert not lock.locked()
+            assert (await web.api_chat_job_status("turn"))["local_supervisor"] is False
             assert not errors
         finally:
             finish.set()
