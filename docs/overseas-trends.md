@@ -48,8 +48,8 @@ python -m pytest tests/test_overseas_trends.py tests/test_trends.py
 与海外源隔离。前端复用渠道按钮、卡片和请求 hook。收藏和「做内容」均携带标题、
 来源、发布时间、纯文本摘要与原文链接；「做内容」通过原有回调新建会话并发送创作请求。
 
-浏览器回归（先启动本 worktree 的 Vite，端口 5189；以下命令在 `docs/` 执行；
-仅模拟 API，不调用真实模型）：
+浏览器回归时，先在当前仓库启动 Vite，端口为 5189，再在 `docs/` 目录执行以下命令。
+测试使用模拟 API，不调用真实模型。
 
 ```bash
 python ../tests/frontend/overseas_trends_browser.py

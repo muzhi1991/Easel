@@ -1,16 +1,16 @@
 # Fork 分支与运行版本维护
 
-2026-10-09 起，本 fork 使用以下约定。官方仓库为 `ZJU-REAL/Easel`（remote `upstream`），个人 fork 为 `muzhi1991/Easel`（remote `origin`）。官方主分支名为 `main`，不是 `master`；暂不计划向官方提交 PR。
+官方仓库为 `ZJU-REAL/Easel`（remote `upstream`），个人 fork 为 `muzhi1991/Easel`（remote `origin`）。官方主分支名为 `main`。暂不计划向官方提交 PR。
 
 ## 分支职责
 
 | 分支 | 用途 |
 | --- | --- |
 | `main` | 官方镜像，只快进同步 `upstream/main`，不放本地功能、修复或配置 |
-| `dev` | 已验证的本地完整版本，包含官方代码和本 fork 的全部修改；运行目录使用此分支 |
+| `dev` | 已验证的本地完整版本，作为日常开发起点和运行版本 |
 | `feature/*` | 从 `dev` 创建的独立功能分支，验证后合并到 `dev` |
 | `fix/*` | 从 `dev` 创建的独立修复分支，验证后合并到 `dev` |
-| `sync/*` | 在独立 worktree 中整合官方更新、解决冲突和验证，完成后合并到 `dev` |
+| `sync/*` | 从 `dev` 创建，整合官方更新、解决冲突并验证，完成后合并到 `dev` |
 | `gh-pages` | 上游网站内容，不是运行服务代码 |
 
 `dev` 从已运行的 `29a0249` 创建，其中已经包含模型设置/LAN、环境检测、安装脚本、通用媒体适配层、Qwen ASR/对齐和单地址组合服务接入。历史分支 `fixes/model-settings-lan`、`fixes/environment-detection`、`features/media-adapters-qwen-asr` 均被它包含，暂时保留，不需要重复合并，也不作为未来开发的基点。
@@ -19,49 +19,58 @@ Fork 的 GitHub 默认分支可以继续是 `main`；运行目录检出 `dev` �
 
 ## 日常开发
 
-`/Users/muzhi1991/workspace/Easel` 是运行目录，保持在 `dev`。新工作使用独立 worktree，避免开发过程中修改服务正在读取的源码或 editable 安装包。
+在当前仓库根目录 `/Users/muzhi1991/workspace/Easel` 切换分支，默认不创建额外的 Git worktree。各分支共用本机的 `.venv`、前端依赖和实例配置。
+
+切换前检查工作区。保留已有修改和未跟踪文件，只暂存本次需要的内容。若切换会覆盖已有文件，先处理冲突，避免强制切换、重置或清空工作区。这个目录也供服务读取源码、技能和前端产物。运行中有任务时，把可能影响任务的改动、构建和重启留到空闲时进行。
+
+```bash
+git status -sb
+git fetch origin
+git switch dev
+git merge --ff-only origin/dev
+git switch -c feature/example
+```
+
+修复使用 `fix/example`，继续已有工作时用 `git switch 分支名`。在原目录修改、验证并提交，用 `git push -u origin HEAD` 推送当前分支，后续可直接 `git push`。仅要求推送工作分支时到此为止。
+
+需要更新运行版本时，先确认工作分支已经包含最新的 `dev`。如有新提交，在工作分支合入并重新验证、推送，然后在同一目录合并。
 
 ```bash
 git fetch origin
-git worktree add -b feature/example ../Easel-feature-example dev
-```
-
-修复使用 `fix/example`。在该 worktree 修改、运行与改动相称的测试，并推送对应分支。合并前确认没有遗漏 `dev` 的新提交；未合并的独立工作分支可以 rebase 到最新 `dev`，共享分支重写前需协调。
-
-功能/修复验证完成后，在维护窗口将其合并到运行版本：
-
-```bash
 git switch dev
+git merge --ff-only origin/dev
 git merge --no-ff feature/example
 git push origin dev
 ```
 
-只有已经通过必要检查的修改才合并到 `dev`。若多个改动并行，在独立整合 worktree 先验证合并结果，再推进运行目录的 `dev`。合并不是完整部署：有代码变更时按下面的运行更新步骤处理。
+合并前逐个验证各分支，合并后检查组合结果并留在 `dev`。有代码变更时按下文的运行更新步骤处理。
 
 ## 同步官方
 
 `main` 只做 fast-forward；长期发布的 `dev` 用 **merge** 吸收官方更新，不 rebase 或强推它的既有提交。
 
-运行目录保持在 `dev` 时，如果本地 `main` 没有被其他 worktree 检出，可用以下方式只快进移动 `main`，不切换运行目录的文件：
+先在当前目录检查工作区并更新 `dev`。用快进方式更新本地 `main` 引用，无需检出官方源码。
 
 ```bash
+git status -sb
 git fetch upstream
 git fetch origin
+git switch dev
+git merge --ff-only origin/dev
 git merge-base --is-ancestor main upstream/main
 # 只有上一条成功时执行；失败表示本地 main 已偏离官方，先排查。
 git update-ref refs/heads/main upstream/main main
 git push origin main
 ```
 
-随后在独立 worktree 整合，例如：
+接着在当前目录从 `dev` 创建同步分支，用实际日期替换分支名中的 `YYYYMMDD`。
 
 ```bash
-git worktree add -b sync/upstream-YYYYMMDD ../Easel-sync-YYYYMMDD dev
-cd ../Easel-sync-YYYYMMDD
+git switch -c sync/upstream-YYYYMMDD dev
 git merge --no-ff upstream/main
 ```
 
-解决冲突、检查上游是否已包含本地补丁，运行检查；验证通过后将该 `sync/*` 分支合并到 `dev`，再推送和部署。上游已有等效修复时审查最终代码，不盲目保留重复实现。官方 `main` 已更新不表示本地运行版本必须立刻更新。
+解决冲突时检查上游是否已包含本地补丁，避免重复实现。完成验证后推送 `sync/*` 分支。需要更新运行版本时，按日常开发流程切回 `dev`，合并该同步分支并推送。
 
 上游新增了本 fork 已有的能力时，优先适配官方架构并保留本地功能；只有存在具体必要理由且经用户同意，才保留或引入另一套方案。RSS 适配及旧 `.env` 配置兼容见 [海外热点订阅](overseas-trends.md)。
 
