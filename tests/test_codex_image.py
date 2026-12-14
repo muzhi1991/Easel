@@ -42,3 +42,35 @@ def test_api_key_profile_never_submits(tmp_path, monkeypatch):
     monkeypatch.setattr(adapter, "_run", status_only)
     with pytest.raises(MediaError, match="OAuth"):
         adapter.submit({"settings": {}}, "generate_image", ImageRequest("draw", tmp_path / "out.png"))
+
+
+def test_hermes_never_falls_back_and_reports_actual_size(tmp_path, monkeypatch):
+    adapter = CodexImageAdapter("hermes")
+    provider = {"id": "sub", "settings": {"model": "openai/gpt-image-2", "supports_edit": True}}
+    seen = []
+
+    def worker(data, timeout):
+        seen.append(data)
+        if data.get('probe'):
+            return {"ok": True}
+        path = Path(data['stage']) / 'result.png'
+        Image.new("RGB", (18, 12)).save(path)
+        return {"outputs": [{"path": str(path)}]}
+
+    monkeypatch.setattr(adapter, '_hermes', worker)
+    monkeypatch.setattr(adapter, '_run', lambda *args: pytest.fail('unexpected legacy call'))
+    source = tmp_path / 'input.png'
+    Image.new('RGB', (10, 10)).save(source)
+    result = adapter.submit(provider, 'generate_image', ImageRequest(
+        'edit image', tmp_path / 'out.png', image=source, quality='low'))
+    assert seen[1]['reference'] == str(source)
+    assert seen[1]['quality'] == 'low'
+    assert result['actualSizes'] == ['18x12']
+    assert 'size' in result['ignoredOverrides']
+
+    def offline(*args):
+        raise MediaError('unavailable')
+
+    monkeypatch.setattr(adapter, '_hermes', offline)
+    with pytest.raises(MediaError, match='unavailable'):
+        adapter.submit(provider, 'generate_image', ImageRequest('no retry', tmp_path / 'new.png'))

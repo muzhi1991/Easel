@@ -53,8 +53,18 @@ class HermesAdapter(ACPAdapter):
     async def run(self, request, emit, ask, bind):
         # request.command is retained as a fake-process injection point for tests.
         command = request.command or self.launch_command()
-        await super().run(replace(request, command=command, env=self._profile_env(request.env)),
-                          emit, ask, bind)
+        def prepare(native):
+            from easel.account_scope import bind_hermes
+            if "EASEL_ACCOUNT_PERSONA" in request.env:
+                try:
+                    bind_hermes(request.cwd, native, request.env["EASEL_ACCOUNT_PERSONA"])
+                except (OSError, ValueError) as exc:
+                    raise HarnessError("无法确认 Hermes 账号画像，已停止提交") from exc
+            if request.before_prompt:
+                request.before_prompt(native)
+
+        await super().run(replace(request, command=command, env=self._profile_env(request.env),
+                                  before_prompt=prepare), emit, ask, bind)
 
     async def set_model(self, rpc, result, session_id: str, model: str) -> None:
         await rpc.call("session/set_model", {"sessionId": session_id, "modelId": model})

@@ -45,6 +45,8 @@ _active_account: Optional[str] = None
 def set_account(account_name: Optional[str]) -> None:
     """设置当前激活的账号(全局,影响后续所有调用)。"""
     global _active_account
+    if account_scope.managed() and account_name not in (None, "", "web"):
+        raise ConfigError("指定账号与当前画像的公众号绑定不一致，已停止操作")
     _active_account = account_name
 
 
@@ -206,6 +208,11 @@ def get_config(account_name: Optional[str] = None) -> Dict[str, Any]:
         }
     """
     account_name = account_name or _active_account
+    if account_scope.managed():
+        account_scope.persona()
+        if account_name and account_name != "web":
+            raise ConfigError("公众号账号与当前画像不一致")
+        account_name = "web"
 
     yaml_config = _load_config_yaml()
     if not yaml_config or "accounts" not in yaml_config or not yaml_config["accounts"]:

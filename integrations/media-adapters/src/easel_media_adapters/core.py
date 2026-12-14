@@ -126,7 +126,7 @@ def validate_url(value: str) -> str:
 class MediaRuntime:
     """Installed adapters + user instances; registration never imports web-supplied code."""
 
-    def __init__(self, path: Path | None = None, adapters: dict | None = None):
+    def __init__(self, path: Path | None = None, adapters: dict | None = None, *, agent_runtime: str = ""):
         self.path = path or config_path()
         if adapters is None:
             from .qwen import QwenAdapter
@@ -137,7 +137,7 @@ class MediaRuntime:
             from .yue2 import YuE2Adapter
             from .codex_image import CodexImageAdapter
             from .image import OpenAIImageAdapter
-            adapters = {"codex-image": CodexImageAdapter(), "openai-image": OpenAIImageAdapter(), "qwen-asr-aligner": QwenAdapter(), "openai-transcription": OpenAITranscriptionAdapter(), "h3-video": H3Adapter(), "rapidocr": RapidOCRAdapter(), "openai-speech": OpenAISpeechAdapter(), "yue2-music": YuE2Adapter()}
+            adapters = {"codex-image": CodexImageAdapter(agent_runtime), "openai-image": OpenAIImageAdapter(), "qwen-asr-aligner": QwenAdapter(), "openai-transcription": OpenAITranscriptionAdapter(), "h3-video": H3Adapter(), "rapidocr": RapidOCRAdapter(), "openai-speech": OpenAISpeechAdapter(), "yue2-music": YuE2Adapter()}
             for entry in importlib.metadata.entry_points(group="easel.media_adapters"):
                 if entry.name not in adapters:
                     adapters[entry.name] = entry.load()()

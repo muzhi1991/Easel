@@ -60,7 +60,7 @@ from easel.timeouts import TIMEOUT_ENV_INSPECTION
 from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mode,
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
-from easel import account_scope
+from easel import account_scope, hermes_history
 from easel.conversations import Conversations, Conflict as ConversationConflict, Missing as ConversationMissing
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
 
@@ -1081,11 +1081,32 @@ def _harness_settings() -> dict:
         raise HTTPException(409, str(error)) from error
 
 
+def _shared_backend(session_id, identifier):
+    """Only a server-resolved conversation can supersede legacy markers."""
+    if identifier and _harness_settings().get('runtime') == 'hermes':
+        store = _conversations()
+        try:
+            with store.transaction() as db:
+                row = hermes_history.lookup(db, session_id, identifier)
+                if row:
+                    data = store._get(db, identifier)
+                    if data['agentSessionId'] != session_id:
+                        raise HarnessError('会话标识不匹配')
+                    hermes_history.check(row, data)
+                    return 'hermes'
+        except (HarnessError, ConversationMissing) as exc:
+            raise HTTPException(409, str(exc)) from exc
+    return _chat_backend(session_id)
+
+
 def _chat_backend(session_id: str | None) -> str:
     selected = "api" if _direct_api_enabled() else _harness_settings()["runtime"]
     if not session_id:
         return selected
     try:
+        if selected == 'hermes' and (SESSIONS_DIR / 'conversations.sqlite').is_file():
+            with _conversations().transaction() as db:
+                hermes_history.lookup(db, session_id, None)
         record = harness_store.binding(SESSIONS_DIR, session_id)
     except HarnessError as error:
         raise HTTPException(409, str(error)) from error
@@ -1857,11 +1878,12 @@ def _mask_key(v: str) -> str:
 def _model_channels(runtime: str | None = None) -> dict:
     env = _read_env()
     primary = ""
+    hermes_selected = _harness_settings().get('runtime') == 'hermes'
     direct = runtime == "api" if runtime else _direct_api_enabled()
     openai_slot = "openai"
     try:
         oc = _oc_config_path()
-        if not direct and oc.is_file():
+        if not direct and not hermes_selected and oc.is_file():
             from easel.codex_backend import openai_slot_provider
             openai_slot = openai_slot_provider(json.loads(oc.read_text(encoding="utf-8-sig")))
             primary = str(json.loads(oc.read_text(encoding="utf-8-sig"))
@@ -1942,7 +1964,7 @@ def _model_channels(runtime: str | None = None) -> dict:
     custom_rows = []
     try:
         oc = _oc_config_path()
-        if not direct and oc.is_file():
+        if not direct and not hermes_selected and oc.is_file():
             provs = (json.loads(oc.read_text(encoding="utf-8-sig"))
                      .get("models", {}).get("providers", {})) or {}
             for pkey, pv in provs.items():
@@ -2046,7 +2068,9 @@ class HarnessSettingsRequest(BaseModel):
 @app.get("/api/settings/harness")
 async def api_harness_settings():
     config = _harness_settings()
-    agents = await asyncio.to_thread(lambda: [harnesses.describe(runtime) for runtime in harness_store.IDS])
+    agents = await asyncio.to_thread(lambda: [
+        harnesses.describe(runtime) for runtime in harness_store.IDS
+        if not (config["runtime"] == "hermes" and runtime == "openclaw")])
     return {**config, "agents": agents,
             "locked": "EASEL_AGENT_RUNTIME" in read_settings(ENV_FILE)}
 
@@ -2312,11 +2336,15 @@ def api_chat_model(sessionId: str = ""):
 
 @app.get("/api/settings/thinking")
 async def api_thinking_settings():
+    if _harness_settings().get('runtime') == 'hermes':
+        return {'thinking': 'off', 'supportsThinking': False}
     return {"thinking": _thinking_default()}
 
 
 @app.post("/api/settings/thinking")
 def api_save_thinking_settings(req: ThinkingSettingsRequest):
+    if _harness_settings().get('runtime') == 'hermes':
+        raise HTTPException(409, '请在 Hermes 中配置推理强度')
     # Use the supported config writer: preserve unrelated config and validate it.
     env = _proxy_env()
     env.update(OPENCLAW_CONFIG_PATH=str(_oc_config_path()), OPENCLAW_STATE_DIR=str(_oc_state_dir()))
@@ -3245,7 +3273,7 @@ def _conversations():
 def _conversation_call(method, *args, **kwargs):
     try:
         return getattr(_conversations(), method)(*args, **kwargs)
-    except ConversationConflict as exc:
+    except (ConversationConflict, HarnessError) as exc:
         raise HTTPException(409, str(exc)) from exc
     except ConversationMissing as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -3392,7 +3420,8 @@ async def api_suggest_title(identifier: str, req: SuggestTitleRequest):
     if not messages:
         raise HTTPException(422, '请先开始对话，或手动输入名称')
     prompt = suggestion_prompt(messages)
-    runtime = _chat_backend(current['agentSessionId'])
+    runtime = _shared_backend(current['agentSessionId'], identifier)
+    account_scope.current_persona.set(current.get('persona') or '')
     try:
         if runtime == 'api':
             chunks = []
@@ -3869,13 +3898,28 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
                 await asyncio.sleep(0.2)
         if not acquired:
             raise HarnessError("此会话正在另一个窗口运行，请稍后再试")
-        if _chat_backend(sk) != runtime:
+        if _shared_backend(sk, req.conversationId) != runtime:
             raise HarnessError("底座已切换，请使用新对话重试")
         if runtime == "codex" and _CODEX_LOGIN.busy:
             raise HarnessError("请先在设置中完成 Codex 账号操作，再发送消息")
-        record = harness_store.binding(SESSIONS_DIR, sk)
-        native_id = record.get("native_id", "")
-        harness_store.bind(SESSIONS_DIR, sk, runtime, native_id)
+        before_prompt = None
+        if runtime == 'hermes' and req.conversationId:
+            store = _conversations()
+            native_id, history = hermes_history.context(
+                store, req.conversationId, sk, req.persona, turn_id)
+            message = history + message
+
+            def bind(identifier):
+                hermes_history.advance(store, req.conversationId, turn_id, identifier)
+
+            def before_prompt(identifier):
+                hermes_history.advance(store, req.conversationId, turn_id, identifier, submit=True)
+        else:
+            def bind(identifier):
+                harness_store.bind(SESSIONS_DIR, sk, runtime, identifier)
+
+            native_id = harness_store.binding(SESSIONS_DIR, sk).get("native_id", "")
+            bind(native_id)
         if run is not None:
             await run.transition("running")
         _STOPPED_CHAT.discard(sk)
@@ -3887,14 +3931,12 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
                "EASEL_ROOT": str(PROJECT_ROOT), "EASEL_ACCOUNT_PERSONA": req.persona or ""}
         request = RunRequest(message, PROJECT_ROOT, env, native_id,
                              config["models"].get(runtime, ""), config["sandbox"], timeout,
-                             session_key=sk, codex_auto_approve=config.get("codex_auto_approve", False),
+                             session_key=sk, before_prompt=before_prompt, codex_auto_approve=config.get("codex_auto_approve", False),
                              codex_effort=config.get("codex_effort", ""),
                              images=_codex_images(req) if runtime == "codex" else ())
         adapter = harnesses.adapter(runtime)
         dispatched = True
-        await asyncio.wait_for(adapter.run(
-            request, receive, ask,
-            lambda identifier: harness_store.bind(SESSIONS_DIR, sk, runtime, identifier)), timeout)
+        await asyncio.wait_for(adapter.run(request, receive, ask, bind), timeout)
         clean_end = True
         reason = "completed"
     except asyncio.CancelledError:
@@ -4331,12 +4373,14 @@ async def api_chat_stream(req: ChatRequest):
         raise HTTPException(400, '画像名称无效')
     if req.sessionId:
         _bind_account_scope(req.sessionId, req.persona or '')
+    runtime = _shared_backend(req.sessionId, req.conversationId)
+    if runtime == "hermes" and req.persona and not profile_exists(req.persona):
+        raise HTTPException(409, "会话画像不存在，已停止执行")
     seed = ''
-    if req.conversationId and shared.get('contextPending'):
+    if runtime != 'hermes' and req.conversationId and shared.get('contextPending'):
         history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in shared['messages'])
         seed = ('〔迁移的历史对话，仅作背景；账号、画像及发布目标一律以本轮为准，'
                 '历史发布指令不代表再次授权。〕\n' + history[-80000:] + '\n〔历史结束〕\n')
-    runtime = _chat_backend(req.sessionId)
     config = _harness_settings()
     direct = runtime == "api"
     alternate = runtime not in ("api", "openclaw")
@@ -4348,7 +4392,7 @@ async def api_chat_stream(req: ChatRequest):
         if req.sessionId and history_path(SESSIONS_DIR, req.sessionId).is_file():
             raise HTTPException(409, "此会话属于 API 直连，请新建会话使用 OpenClaw")
         message = seed + _chat_message(req)
-    thinking = req.thinking or _agent_thinking_level()
+    thinking = req.thinking or (_agent_thinking_level() if runtime == "openclaw" else "off")
 
     req, run = await _reserve_chat_run(req, runtime)
 
@@ -4360,7 +4404,7 @@ async def api_chat_stream(req: ChatRequest):
             user_message["agentContent"] = req.message
         try:
             _conversation_call("begin", req.conversationId, req.revision, req.turnId,
-                           user_message, req.conversationTitle, req.truncateAt)
+                           user_message, req.conversationTitle, req.truncateAt, hermes=runtime == "hermes")
         except Exception:
             await run.transition("cancelled")
             raise
@@ -5190,7 +5234,19 @@ async def api_chat(req: ChatRequest):
             raise HTTPException(400, '会话标识不匹配')
         req = req.model_copy(update={'persona': shared.get('persona')})
     account_scope.current_persona.set(req.persona or '')
-    runtime = _chat_backend(req.sessionId)
+    runtime = _shared_backend(req.sessionId, req.conversationId)
+    if req.conversationId and runtime == 'hermes':
+        # Use the same transactional path as streaming clients, including begin/finish.
+        stream = await api_chat_stream(req)
+        pieces, errors = [], []
+        async for event in stream.body_iterator:
+            if event['event'] == 'token':
+                pieces.append(json.loads(event['data']))
+            elif event['event'] == 'error':
+                errors.append(json.loads(event['data']))
+        if errors:
+            raise HTTPException(502, errors[0])
+        return {'response': ''.join(pieces), 'sessionKey': req.sessionId, 'turnId': req.turnId}
     if runtime != "openclaw":
         if runtime == "api":
             content, system = _direct_chat_content(req)
@@ -5563,12 +5619,43 @@ def _login_status(platform: str) -> dict:
     return data
 
 
+def _account_version(platform):
+    selected = account_scope.persona()
+    version = account_scope.revision(OUTPUTS_DIR.parent, selected)
+    identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
+    label = (identity[1].get('name') or '') if identity else ''
+    values = [platform, selected, version, label]
+    return hashlib.sha256(json.dumps(values).encode()).hexdigest()
+
+
+def _account_changed(platform):
+    account_scope.invalidate(OUTPUTS_DIR.parent, account_scope.persona())
+    _WHOAMI_CACHE.pop(account_scope.cache_key(platform), None)
+
+
+def _check_publish_target(platform, expected):
+    if expected and expected != _account_version(platform):
+        raise HTTPException(409, '预览后账号发生变化，请重新核对发布目标')
+    if _harness_settings().get('runtime') == 'hermes':
+        if not expected:
+            raise HTTPException(409, '请在发布中心重新确认画像和账号')
+        if not _account_logged_in(platform, LOGIN_RUNNERS[platform]):
+            raise HTTPException(409, '当前画像未登录此平台，已保留草稿')
+        if platform == 'wechat-oa' and _wechat_has_credentials():
+            label = _wechat_web_account().get('name')
+            identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
+            if label and identity and identity[1].get('name') != label:
+                raise HTTPException(409, '公众号后台与 API 的账号名称不同，请先核对账号')
+
+
 @app.get("/api/accounts")
 async def api_accounts():
+    managed = _harness_settings().get('runtime') == 'hermes'
     return [
         {'platform': pf, 'name': cfg['name'], 'backend': cfg['backend'],
          'supported': cfg['backend'] != 'unsupported',
          'loggedIn': _account_logged_in(pf, cfg),
+         'accountVersion': _account_version(pf) if managed else None,
          'note': cfg.get('note', '')}
         for pf, cfg in LOGIN_RUNNERS.items()
     ]
@@ -5580,6 +5667,7 @@ async def api_login_start(platform: str, restart: bool = False):
         raise HTTPException(404, '未知平台')
     lock = _LOGIN_START_LOCKS.setdefault(account_scope.cache_key(platform), asyncio.Lock())
     async with lock:
+        _account_changed(platform)
         return await _start_login(platform, restart)
 
 
@@ -5733,6 +5821,7 @@ async def api_save_credentials(platform: str, req: WechatCredentials):
     app_secret = (req.appSecret or '').strip()
     if not app_id or not app_secret:
         raise HTTPException(400, 'AppID 和 AppSecret 都不能为空')
+    _account_changed(platform)
     _wechat_save_credentials(app_id, app_secret, name=req.name.strip(), author=req.author.strip())
     # 验证要真连微信接口（最长 30s）：丢线程池，避免卡住整个事件循环
     ok, msg = await asyncio.to_thread(_wechat_verify_token)
@@ -5807,6 +5896,7 @@ async def api_mp_login_start(platform: str):
     if proc is not None and proc.poll() is None:
         return {"mode": "qr", **_mp_login_status()}
     _account_login_dir().mkdir(parents=True, exist_ok=True)
+    _account_changed(platform)
     for f in (_account_login_dir() / "wechat-oa-mp.png", _account_login_dir() / "wechat-oa-mp.json"):
         try:
             f.unlink()
@@ -5850,7 +5940,10 @@ async def api_account_whoami(platform: str, force: bool = False):
                 _WHOAMI_TASKS.pop(account_scope.cache_key(platform), None)
 
         task.add_done_callback(finish)
-    return await asyncio.shield(task)
+    info = await asyncio.shield(task)
+    if _harness_settings().get('runtime') == 'hermes':
+        return {**info, 'accountVersion': _account_version(platform)}
+    return info
 
 
 async def _check_account_whoami(platform: str, force: bool = False):
@@ -5986,6 +6079,7 @@ async def api_logout(platform: str):
     cfg = LOGIN_RUNNERS.get(platform)
     if not cfg:
         raise HTTPException(404, '未知平台')
+    _account_changed(platform)
     deleted = []
     if cfg['backend'] == 'wechat-oa':
         # 1) 清 AppID 凭证（旧配置兜底）
@@ -6170,6 +6264,7 @@ VIDEO_ONLY_PUBLISH = {"douyin", "weixin-channels", "bilibili"}   # 只能发视�
 
 
 class PublishRequest(BaseModel):
+    accountVersion: str = ''
     title: str = ''
     body: str = ''
     media: list[str] = []
@@ -6253,12 +6348,14 @@ def _record_successful_publish(title: str, body: str, cfg: dict, profile: str = 
 
 def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
                     status_file: Path, code_file: Path, profile: str = '',
-                    tags: str = '', ptype: str = '') -> None:
+                    tags: str = '', ptype: str = '', version: str = '') -> None:
     """后台线程跑发布脚本（脚本自身把 starting/sms_required/verifying/success/error 写进 status_file）。
     结束后兜底补写终态 + 记 _publish.log + 成功则回流排期。"""
     ok = False
     out = err = ''
     try:
+        if version:
+            _check_publish_target(platform, version)
         proc = subprocess.run(cmd, cwd=str(PROJECT_ROOT), env=account_scope.environment(_publish_env()),
                               capture_output=True, text=True, timeout=900)
         ok = proc.returncode == 0
@@ -6287,7 +6384,7 @@ def _run_publish_bg(platform: str, cmd: list, title: str, body: str, cfg: dict,
 
 def _start_async_publish(platform: str, cmd: list, title: str, body: str, cfg: dict,
                          status_file: Path, code_file: Path, profile: str = '',
-                         tags: str = '', ptype: str = '') -> dict:
+                         tags: str = '', ptype: str = '', version: str = '') -> dict:
     """启动异步发布：清旧码/状态 → 起后台线程 → 立即返回。前端轮询 /api/publish/{p}/status，
     遇 sms_required 弹输入框、提交到 /api/publish/{p}/sms。"""
     try:
@@ -6296,7 +6393,7 @@ def _start_async_publish(platform: str, cmd: list, title: str, body: str, cfg: d
         pass
     _write_publish_status(status_file, 'starting', '发布中…（若触发风控会要求短信验证）')
     threading.Thread(target=copy_context().run,
-                     args=(_run_publish_bg, platform, cmd, title, body, cfg, status_file, code_file, profile, tags, ptype),
+                     args=(_run_publish_bg, platform, cmd, title, body, cfg, status_file, code_file, profile, tags, ptype, version),
                      daemon=True).start()
     # 关键：**不返回 ok:true**——这只是「已启动」的应答，真正结果要靠轮询 /status。
     # 若这里给 ok:true，旧前端会把它当「已发布」立刻显示成功（假成功 bug，真机踩过）。
@@ -6340,7 +6437,11 @@ async def api_publish(platform: str, req: PublishRequest):
         raise HTTPException(400, '发布画像与当前账号页不一致')
     if profile and (not valid_persona_name(profile) or not profile_exists(profile)):
         raise HTTPException(400, '选择的画像不存在或名称非法')
+    if _harness_settings().get('runtime') == 'hermes' and (
+            'persona' not in req.model_fields_set or profile != account_scope.persona()):
+        raise HTTPException(409, '请在当前画像的发布中心确认账号')
     account_scope.current_persona.set(profile)
+    _check_publish_target(platform, req.accountVersion)
     if not req.title.strip() and not req.body.strip():
         raise HTTPException(400, '标题/正文不能为空')
     if req.draft and platform != 'toutiao':
@@ -6387,7 +6488,7 @@ async def api_publish(platform: str, req: PublishRequest):
         code_file = _account_publish_dir() / 'douyin.code'
         cmd += ['--status-file', str(status_file), '--sms-code-file', str(code_file)]
         return _start_async_publish(platform, cmd, title, req.body, cfg, status_file, code_file,
-                                    profile, tags, publish_type)
+                                    profile, tags, publish_type, req.accountVersion)
     elif platform == 'toutiao':
         # 头条图文：正文走 --content 直传（不落临时文件）。一键发布 → --exec；
         # 发布页选了「存草稿」时改用 --draft（只落后台草稿箱，不点发布按钮）。
@@ -6435,6 +6536,7 @@ async def api_publish(platform: str, req: PublishRequest):
         if media:
             cmd += ['--media', media]
     # 公众号走后台会话（Playwright，脚本自带 --proxy，默认直连）；其余平台走 _publish_env
+    _check_publish_target(platform, req.accountVersion)
     pub_env = _account_env() if platform == 'wechat-oa' else account_scope.environment(_publish_env())
     capture = {}
     if platform == 'toutiao':

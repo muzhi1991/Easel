@@ -37,6 +37,7 @@ class RunRequest:
     codex_auto_approve: bool = False
     codex_effort: str = ""
     images: tuple[str, ...] = ()
+    before_prompt: Callable[[str], None] | None = None
 
 
 class Adapter(Protocol):

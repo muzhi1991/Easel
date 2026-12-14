@@ -1,4 +1,4 @@
-"""Generate project artifacts with the Easel OpenClaw profile's Codex subscription."""
+"""Generate project artifacts with the Easel profile's Codex subscription."""
 import json
 import os
 import subprocess
@@ -21,6 +21,31 @@ class CodexImageAdapter:
         ],
     }
 
+    def __init__(self, agent_runtime=""):
+        self.hermes = agent_runtime == "hermes"
+
+    def _hermes(self, payload, timeout):
+        root = Path(os.getenv("HERMES_HOME") or "~/.hermes").expanduser()
+        if root.parent.name == "profiles":
+            root = root.parents[1]
+        home = root / "profiles" / "easel"
+        python = root / "hermes-agent" / "venv" / "bin" / "python"
+        if not python.is_file() or not (home / "config.yaml").is_file():
+            raise MediaError("缺少 Hermes 运行环境或 easel profile")
+        env = {k: v for k, v in os.environ.items() if k.upper() in
+               ("HOME", "PATH", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")}
+        worker = Path(__file__).with_name("hermes_image_worker.py")
+        proc = subprocess.run([str(python), "-I", str(worker)],
+                              env={**env, "HERMES_HOME": str(home)}, timeout=timeout,
+                              text=True, input=json.dumps(payload), capture_output=True)
+        try:
+            result = json.loads(proc.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            raise MediaError("Hermes 生图插件未返回有效结果，请检查插件和授权") from None
+        if proc.returncode or not result.get("ok"):
+            raise MediaError(result.get("detail") or "Hermes 生图失败")
+        return result
+
     def _run(self, args, timeout):
         home = Path(os.getenv("EASEL_OPENCLAW_STATE_DIR") or "~/.openclaw-easel").expanduser()
         config = home / "openclaw.json"
@@ -41,6 +66,8 @@ class CodexImageAdapter:
 
     def probe(self, provider):
         try:
+            if self.hermes:
+                return self._hermes({"probe": True}, 30)
             profiles = self._run(["models", "status"], 30)["auth"]["oauth"]["profiles"]
             modes = [p for p in profiles if p.get("provider") == "openai"]
             ready = (bool(modes) and all(p.get("type") == "oauth" for p in modes)
@@ -76,28 +103,39 @@ class CodexImageAdapter:
         with tempfile.TemporaryDirectory(dir=dest) as temp:
             stage = Path(temp).resolve()
             try:
-                result = self._run([*args, "--output", str(stage / ("result." + request.format))],
-                                   timeout * request.n + 30)
+                if self.hermes:
+                    result = self._hermes({
+                        "count": request.n, "stage": str(stage), "prompt": request.prompt,
+                        "size": request.size, "quality": request.quality,
+                        "reference": str(request.image.resolve()) if request.image else None,
+                    }, timeout * request.n + 30)
+                else:
+                    result = self._run([*args, "--output", str(stage / ("result." + request.format))],
+                                       timeout * request.n + 30)
             except subprocess.TimeoutExpired:
-                raise MediaError("OpenClaw 生图超时，任务状态未知，请勿自动重交") from None
+                raise MediaError("订阅生图超时，任务状态未知，请勿自动重交") from None
             files = result.get("outputs", [])
             if len(files) != request.n:
-                raise MediaError("OpenClaw 返回的图片数量与请求不符")
+                raise MediaError("订阅生图返回的图片数量与请求不符")
             moves = []
+            dimensions = []
             for index, item in enumerate(files, start=1):
                 source = Path(item["path"]).resolve()
                 if source.parent != stage:
-                    raise MediaError("OpenClaw 返回了意外的输出位置")
+                    raise MediaError("订阅生图返回了意外的输出位置")
                 filename = output.stem if output.suffix else "image"
                 if request.n > 1 or not output.suffix:
                     filename += f"-{index}"
                 path = dest / f"{filename}.{request.format}"
                 with Image.open(source) as im:
                     im.load()
+                    dimensions.append(f"{im.width}x{im.height}")
                     encoded = stage / f"validated-{index}"
                     (im.convert("RGB") if request.format == "jpeg" else im).save(encoded, format=request.format.upper())
                 moves.append((encoded, path))
             for encoded, path in moves:
                 os.replace(encoded, path)
         return {"provider": provider["id"], "model": model, "outputs": [str(path) for _, path in moves],
-                "ignoredOverrides": result.get("ignoredOverrides", [])}
+                "actualSizes": dimensions, "requestedSize": request.size,
+                "ignoredOverrides": result.get("ignoredOverrides", []) + (
+                    ["size"] if request.size != "auto" and any(s != request.size for s in dimensions) else [])}

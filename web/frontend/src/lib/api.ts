@@ -577,6 +577,7 @@ export function accountUrl(url: string, persona = ''): string {
 
 // ---- 账号登录 ----
 export interface AccountItem {
+  accountVersion?: string | null;
   platform: string;
   name: string;
   backend: string;      // xhs | web | biliup | unsupported
@@ -642,6 +643,7 @@ export function fetchAccounts(persona = ''): Promise<AccountItem[]> {
 }
 
 export interface AccountWhoami {
+  accountVersion?: string;
   loggedIn: boolean;
   name: string;
   avatar: string;   // 头像 URL（http）或空
@@ -688,7 +690,7 @@ export function exportManualPackage(platform: string, payload: {
  * draft=true 表示存草稿（仅今日头条支持，落后台草稿箱不公开发布）。 */
 export function publishNow(
   platform: string,
-  payload: { title: string; body: string; media: string[]; tags?: string; draft?: boolean; persona?: string },
+  payload: { title: string; body: string; media: string[]; tags?: string; draft?: boolean; persona?: string; accountVersion?: string },
 ): Promise<PublishResult> {
   return request<PublishResult>(accountUrl(`/api/publish/${encodeURIComponent(platform)}`, payload.persona), {
     method: 'POST',
