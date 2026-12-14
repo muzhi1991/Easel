@@ -56,21 +56,37 @@ def fake_playwright(tmp_path, monkeypatch):
     (package / "__init__.py").write_text("")
     binary = tmp_path / "Google Chrome for Testing"
     (package / "sync_api.py").write_text(
+        "from pathlib import Path\n"
         "from types import SimpleNamespace\n"
         "from contextlib import contextmanager\n"
+        "def launch(*, executable_path=None, **kwargs):\n"
+        "    path = Path(executable_path) if executable_path else Path(__file__).parent.parent / 'chrome-headless-shell'\n"
+        "    if not path.is_file():\n"
+        "        raise RuntimeError(f\"BrowserType.launch: Executable doesn't exist at {path}\")\n"
+        "    return SimpleNamespace(version='test', close=lambda: None)\n"
         "@contextmanager\ndef sync_playwright():\n"
-        f" yield SimpleNamespace(chromium=SimpleNamespace(executable_path={str(binary)!r}, launch=lambda **kw: SimpleNamespace(version='test', close=lambda: None)))\n"
+        f" yield SimpleNamespace(chromium=SimpleNamespace(executable_path={str(binary)!r}, launch=launch))\n"
     )
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     return binary
 
 
-def test_playwright_requires_browser_binary(tmp_path, monkeypatch):
+def test_playwright_checks_default_headless_shell_independently_of_full_chrome(tmp_path, monkeypatch):
     binary = fake_playwright(tmp_path, monkeypatch)
     tool = next(t for t in install_tool.TOOLS if t.id == "pw")
     assert install_tool.check_tool(tool, sys.executable)["state"] == "missing"
     binary.touch()
+    assert install_tool.check_tool(tool, sys.executable)["state"] == "missing"
+    binary.unlink()
+    (tmp_path / "chrome-headless-shell").touch()
     assert install_tool.check_tool(tool, sys.executable)["state"] == "ok"
+
+
+def test_playwright_launch_error_is_not_a_missing_browser(monkeypatch):
+    tool = next(t for t in install_tool.TOOLS if t.id == "pw")
+    failure = SimpleNamespace(returncode=1, stdout="", stderr="Error: BrowserType.launch: spawn EACCES")
+    monkeypatch.setattr(install_tool, "_run", lambda *args, **kwargs: failure)
+    assert install_tool.check_tool(tool, sys.executable)["state"] == "fail"
 
 
 def test_cft_finds_playwright_browser_on_macos(tmp_path, monkeypatch):
