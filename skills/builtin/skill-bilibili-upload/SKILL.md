@@ -17,7 +17,7 @@ layer: publish
 | 依赖 | 说明 |
 |------|------|
 | biliup CLI | `pip install biliup`（Rust 后端投稿工具） |
-| B站 cookie | 首次需 `login` 扫码登录生成（默认 `cookies.json`），之后复用 |
+| B站 cookie | 首次由用户在当前画像扫码登录，之后复用该画像的登录状态 |
 | 外网 | 登录与投稿需访问 B站 |
 
 无头/无网环境可做 `check` 与 `upload`（省略 `--exec` 即 dry-run 预览命令），真实投稿需上述条件。
@@ -38,8 +38,8 @@ layer: publish
 ```bash
 # 0) 检查环境
 python <skill>/scripts/bili_upload.py check
-# 1) 首次登录（扫码，生成 cookies.json）
-python <skill>/scripts/bili_upload.py login --cookie cookies.json
+# 1) 首次登录，使用本轮绑定的账号目录
+python <skill>/scripts/bili_upload.py login
 # 2) 看分区
 python <skill>/scripts/bili_upload.py tid
 # 3) 预览投稿命令（dry-run）
@@ -47,7 +47,7 @@ python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
   --partition 知识 --tag "AI,教程,效率" --desc "简介" --cover cover.jpg
 # 4) 真正投稿
 python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
-  --partition 知识 --tag "AI,教程" --cover cover.jpg --cookie cookies.json --exec
+  --partition 知识 --tag "AI,教程" --cover cover.jpg --exec
 ```
 
 - 转载：`--copyright 2 --source <原链接>`。
@@ -57,6 +57,7 @@ python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
 
 ## Profile 感知
 
+- Easel 自动按当前画像绑定账号。登录和投稿都省略 `--cookie`。如果绑定缺失、已变化或与旧命令冲突，停止账号操作，保留本地稿件并提示用户在账号页重新核对。
 - 有 Profile：默认分区/标签贴合 `platforms.md` 的 B站定位与 `style.md` 垂类；标题风格对齐人设。
 - 无 Profile：询问分区，标签按内容主题给。
 

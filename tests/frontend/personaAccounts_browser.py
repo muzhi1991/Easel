@@ -2,12 +2,13 @@
 All APIs are mocked; no real accounts, messages or publish endpoints are used.
 """
 import json
+import os
 import sys
 from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 
-def check(browser, url):
+def check(browser, url, runtime):
     context = browser.new_context(viewport={'width': 1280, 'height': 900})
     page = context.new_page()
     page.add_init_script("localStorage.setItem('easel_onboarding_seen', '1'); sessionStorage.setItem('easel_tab_session', 'shared_general')")
@@ -16,6 +17,7 @@ def check(browser, url):
                      persona=persona, title=title, messageCount=2, historyEpoch=0)
                 for i, (name, persona, title) in enumerate([
                     ('general', None, '通用对话'), ('herbal', '养生', '养生对话'), ('tech', '科技', '科技对话')])]
+    personas = [{'name': name, 'description': ''} for name in ('养生', '科技')]
     calls = []
     def api(route):
         parsed = urlparse(route.request.url)
@@ -31,8 +33,8 @@ def check(browser, url):
             data = saved
         elif path.startswith('/api/conversations/'):
             data = {**next(s for s in sessions if s['id'] == path.split('/')[-1]), 'messages': messages, 'messageStart': 0}
-        elif path == '/api/personas': data = [{'name': '养生'}, {'name': '科技'}]
-        elif path == '/api/status': data = {'gateway': True, 'transport': 'api', 'personas': [{'name': '养生'}, {'name': '科技'}]}
+        elif path == '/api/personas': data = personas
+        elif path == '/api/status': data = {'gateway': True, 'transport': runtime, 'runtime': runtime, 'personas': personas}
         elif path == '/api/settings/bootstrap': data = {'modelConfigured': True}
         elif path == '/api/upload/limits': data = {'max_mb': 50}
         elif path == '/api/accounts': data = [{'platform': 'wechat-oa', 'name': '微信公众号', 'backend': 'wechat-oa', 'supported': True, 'loggedIn': not parsed.query}]
@@ -59,7 +61,8 @@ def check(browser, url):
     page.get_by_role('button', name='账号', exact=True).click()
     expect(page.get_by_role('heading', name='账号登录 · 科技')).to_be_visible()
     assert any(path == '/api/accounts' and query.get('persona') == ['科技'] for path, query, _ in calls)
-    page.screenshot(path='/tmp/easel-persona-accounts.png')
+    if directory := os.environ.get('EASEL_TEST_SCREENSHOTS'):
+        page.screenshot(path=os.path.join(directory, f'easel-persona-accounts-{runtime}.png'))
     page.get_by_role('button', name='登录', exact=True).click()
     assert any(path.endswith('/mp-login') and query.get('persona') == ['科技'] for path, query, _ in calls)
     page.get_by_role('button', name='关闭', exact=True).click()
@@ -82,6 +85,7 @@ def check(browser, url):
 if __name__ == '__main__':
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        check(browser, sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:7867')
+        for runtime in ('api', 'hermes'):
+            check(browser, sys.argv[1] if len(sys.argv) > 1 else 'http://127.0.0.1:7867', runtime)
         browser.close()
     print('Persona browser acceptance passed')
