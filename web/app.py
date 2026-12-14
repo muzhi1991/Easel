@@ -2049,6 +2049,9 @@ def _model_channels(runtime: str | None = None) -> dict:
             channels[_ch] = {"rows": _rows}
     except Exception:  # noqa: BLE001
         pass
+    if hermes_selected and runtime is None:
+        channels.pop('chat', None)
+        return {"channels": channels, "primary": "", "transport": "hermes"}
     return {"channels": channels, "primary": primary,
             "transport": "api" if direct else "openclaw"}
 
@@ -2954,6 +2957,8 @@ async def api_local_agents():
     OpenClaw 底座有对应的 CLI 后端，直接复用 CLI 自己的登录态。返回值同时如实
     标出哪些 CLI 暂无底座后端（installed 但 supported=false），不假装支持。
     """
+    if _harness_settings().get('runtime') == 'hermes':
+        return {'agents': []}
     from easel.local_agents import summarize_local_agents
     return await asyncio.to_thread(summarize_local_agents)
 
@@ -2972,6 +2977,8 @@ def api_local_agent_enable(req: LocalAgentEnableRequest):
     req.model 可选：从插件模型目录里选一个（前端下拉列表），不传用各家默认。
     传了但不在目录里 → 400 拒绝，绝不静默写入一个不存在的模型引用。
     """
+    if _harness_settings().get('runtime') == 'hermes':
+        raise HTTPException(409, '当前使用 Hermes，请在对应 profile 配置模型')
     from easel.local_agents import detect_local_agents, catalog_for_provider
     agents = {a["id"]: a for a in detect_local_agents()}
     agent = agents.get(req.id)
@@ -3114,6 +3121,8 @@ async def api_models_available(req: ModelsFetchRequest):
     # 草稿没填 key 时，回落到该槽位已存的值（只在内存里用，不回显、不记日志）。
     if not key and slot:
         _env = read_settings(ENV_FILE) if _direct_api_enabled() else _read_env()
+        if slot == 'custom' and _harness_settings().get('runtime') == 'hermes':
+            raise HTTPException(409, 'Hermes 模型由原生 profile 管理')
         if slot == 'custom':
             # 自定义供应商的凭据在 openclaw.json 里（provider 名 = 用户填的名字）
             _b, _k = _openclaw_provider_creds().get((req.name or '').strip().lower(), ("", ""))
@@ -5641,10 +5650,12 @@ def _check_publish_target(platform, expected):
             raise HTTPException(409, '请在发布中心重新确认画像和账号')
         if not _account_logged_in(platform, LOGIN_RUNNERS[platform]):
             raise HTTPException(409, '当前画像未登录此平台，已保留草稿')
+        identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
+        if not identity or not identity[1].get('loggedIn') or not identity[1].get('name'):
+            raise HTTPException(409, '请先核验当前绑定账号的身份')
         if platform == 'wechat-oa' and _wechat_has_credentials():
             label = _wechat_web_account().get('name')
-            identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
-            if label and identity and identity[1].get('name') != label:
+            if label and identity[1].get('name') != label:
                 raise HTTPException(409, '公众号后台与 API 的账号名称不同，请先核对账号')
 
 
@@ -5931,6 +5942,7 @@ async def api_mp_login_status(platform: str):
 async def api_account_whoami(platform: str, force: bool = False):
     if platform not in LOGIN_RUNNERS:
         raise HTTPException(404, '未知平台')
+    version = account_scope.revision(OUTPUTS_DIR.parent, account_scope.persona())
     task = _WHOAMI_TASKS.get(account_scope.cache_key(platform))
     if task is None or task.done():
         task = asyncio.create_task(_check_account_whoami(platform, force))
@@ -5942,6 +5954,8 @@ async def api_account_whoami(platform: str, force: bool = False):
         task.add_done_callback(finish)
     info = await asyncio.shield(task)
     if _harness_settings().get('runtime') == 'hermes':
+        if version != account_scope.revision(OUTPUTS_DIR.parent, account_scope.persona()):
+            raise HTTPException(409, '核验期间账号发生变化，请重新确认')
         return {**info, 'accountVersion': _account_version(platform)}
     return info
 

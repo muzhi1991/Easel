@@ -120,3 +120,7 @@ Easel 的 SKILL 集合在自研基础上，参考、改编或借鉴了大量优�
 ---
 
 *若有遗漏或标注有误，欢迎指正。所有原库版权归各自作者所有。*
+
+### Hermes 可选技能
+
+本机 Hermes profile 可按需配置 [Hermes Agent 官方技能目录](https://github.com/NousResearch/hermes-agent) 中的内容。宝玉 JimLiu 的 baoyu-infographic、baoyu-article-illustrator、baoyu-comic，以及 concept-diagrams、youtube-content、grounded-citations、manim-video 按各自声明沿用 MIT 许可。HeyGen 的 HyperFrames 技能使用 Apache-2.0。各份技能保留原作者和来源，第三方技能及本地适配副本不随项目源码分发。

@@ -60,3 +60,10 @@ test('multiple previewable Markdown output links resolve as media for gallery de
   assert.equal(linkifyOutputs('[PDF](</data/project/Easel/outputs/a b/card.pdf>)'),
     '[PDF](/api/media/a%20b/card.pdf)');
 });
+
+test('legacy themed output paths keep the balanced parentheses in the filename', () => {
+  const input = '[预览](outputs/issue/theme(red-white)_01.html)';
+  const url = linkifyOutputs(input);
+  assert.equal(decodeURIComponent(url), '[预览](/api/media/issue/theme(red-white)_01.html)');
+  assert.equal(linkifyOutputs(url), url);
+});

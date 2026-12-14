@@ -16,7 +16,11 @@
 
 ## OpenClaw 接线
 
-原生执行引擎从 Web 子进程环境接收画像。OpenClaw 常驻网关不继承每轮 Web 的环境，因此使用独立的轻量插件 [account-scope](../agents/account-scope/README.md)，通过官方 `resolve_exec_env` 钩子给每次 exec 设置画像。它不依赖工具预算插件，不修改 OpenClaw 安装包。
+Hermes 使用一个独立的 `easel` profile。当前版本的 ACP 进程负责转发，实际工具进程由 Hermes 服务启动，不能假定它继承 Web 子进程的环境。每轮发送前，Easel 将 ACP 原生会话的画像和账号版本原子写入项目私有的会话目录。项目脚本用 Hermes 提供的 `HERMES_SESSION_ID` 查回本轮绑定。缺失、冲突或登录发生变化时停止账号操作。通用模式也要明确绑定。Web 发布前重新校验显示名，提交和后台执行时核对平台、画像和账号版本。由 Easel 管理的公众号操作只允许当前画像下的 `web` 账号，旧稿或脚本不能指定其他账号。
+
+### OpenClaw 兼容路径
+
+其他原生执行引擎从 Web 子进程环境接收画像。OpenClaw 常驻网关不继承每轮 Web 的环境，因此使用独立的轻量插件 [account-scope](../agents/account-scope/README.md)，通过官方 `resolve_exec_env` 钩子给每次 exec 设置画像。它不依赖工具预算插件，不修改 OpenClaw 安装包。
 
 部署时在 Easel 专用 profile 的插件配置里添加 `agents/account-scope` 的绝对路径，启用 `easel-account-scope`，保留已有插件设置；有 allow 列表时也加入该插件。网关必须由项目入口启动，使 `EASEL_ROOT` 指向运行仓库。确认无生成中的对话后重启网关与 Web，并检查该插件实际加载了 `resolve_exec_env`。
 
