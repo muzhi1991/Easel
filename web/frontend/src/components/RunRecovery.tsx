@@ -13,6 +13,7 @@ const QUEUE_CHECK_MS = 3000;
 export default function RunRecovery({ turnId, streaming = false }: { turnId: string; streaming?: boolean }) {
   const [snapshot, setSnapshot] = useState<RecoveryState>({ turnId, run: null, busy: false, error: '' });
   const lifetime = useRef<AbortSignal | null>(null);
+  const pendingRead = useRef<AbortController | null>(null);
   const { run, busy, error } = snapshot.turnId === turnId
     ? snapshot : { run: null, busy: false, error: '' };
 
@@ -26,6 +27,7 @@ export default function RunRecovery({ turnId, streaming = false }: { turnId: str
     // Only an actual local queue needs another check. Manual actions take priority.
     if (busy || error || (run && !(run.state === 'queued' && run.local_supervisor))) return;
     const controller = new AbortController();
+    pendingRead.current = controller;
     const read = () => fetchChatRun(turnId, controller.signal).then(value => {
       if (!controller.signal.aborted) {
         setSnapshot({ turnId, run: value, busy: false, error: '' });
@@ -47,6 +49,7 @@ export default function RunRecovery({ turnId, streaming = false }: { turnId: str
   const inspect = async (action?: 'reconcile' | 'cancel-queued') => {
     const signal = lifetime.current;
     if (busy || !signal || signal.aborted) return;
+    pendingRead.current?.abort();
     setSnapshot({ turnId, run, busy: true, error: '' });
     try {
       const value = action && run?.tracking === 'persisted' && run.version

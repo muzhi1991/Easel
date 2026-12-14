@@ -790,9 +790,17 @@ export default function App() {
     const pending = finalizers.current.get(sessionId);
     if (pending) { pending.finish(); return; }
     if (sessionsRef.current.find((s) => s.id === sessionId)?.source === 'server') {
-      streamCtl.current[sessionId]?.abort();
-      clearStream(sessionId);
-      void stopChat(sessionId).then(() => refreshShared(sessionId)).catch(reportHistoryError);
+      const controller = streamCtl.current[sessionId];
+      if (controller?.signal.aborted) return;
+      controller?.abort();
+      void stopChat(sessionId).then(({ stopped }) => {
+        if (streamCtl.current[sessionId] !== controller) return;
+        clearStream(sessionId, !stopped);
+        return refreshShared(sessionId);
+      }).catch((error) => {
+        if (streamCtl.current[sessionId] === controller) clearStream(sessionId, true);
+        reportHistoryError(error);
+      });
       try { sessionStorage.removeItem(`easel_pending_turn:${sessionId}`); } catch { /* ignore */ }
       return;
     }

@@ -119,6 +119,21 @@ test('a disconnect exposes recovery even if a delayed stream check comes back la
   assert.deepEqual(h.writes, []);
 });
 
+test('an in-flight queue check cannot re-enable cancel during a manual withdrawal', async () => {
+  const h = harness();
+  h.render('turn', true); h.tick();
+  h.reads[0].resolve({ ...run('turn', 'queued'), local_supervisor: true }); await flush();
+  const panel = h.render('turn', true);
+  h.tick();
+  nodes(panel, 'button').find(b => b.props.children === '取消排队').props.onClick();
+  // Resolve before the render that cleans up the previous effect.
+  h.reads[1].resolve(run('turn', 'queued')); await flush();
+  assert.equal(h.render('turn', true).props['aria-busy'], true);
+  h.writes[0].resolve(run('turn', 'cancelled')); await flush();
+  assert.deepEqual(nodes(h.render('turn', true), 'button').map(b => b.props.children), ['刷新状态']);
+  assert.equal(h.writes.length, 1);
+});
+
 test('a late read from the previous task cannot replace the current task', async () => {
   const h = harness();
   h.render('old'); h.render('new');
