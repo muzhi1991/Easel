@@ -28,7 +28,10 @@ def harness_instructions(request: RunRequest) -> str:
     documents = "\n\n".join(
         f"## 共享工作区：{document.name}\n\n{document.read_text(encoding='utf-8')}"
         for document in workspace_documents(root))
+    permission = "额外工具权限必须由用户确认，不得绕过权限限制。"
     if runtime == "hermes":
+        if request.hermes_auto_approve:
+            permission = "命令执行和文件编辑已由本机用户授权，无需重复询问工具权限。任务范围和业务确认要求仍然有效。"
         # Private, cross-persona instructions only. Never glob USER/MEMORY or another profile.
         rules = Path.home() / ".config" / "easel" / "hermes-instructions.md"
         if rules.is_file():
@@ -54,5 +57,5 @@ def harness_instructions(request: RunRequest) -> str:
         "easel-profiles/ 仅在另有工作区链接时可用，不是项目根中的必需目录。"
         "遵循用户选择的画像和每轮技能提醒。配置检查只使用项目 .env 的脱敏结果，不回显凭证。"
         "公开发布、修改账号状态和其它不可逆操作必须先取得明确同意。"
-        "不要泄露凭证、私有配置或内部地址。额外工具权限必须由用户确认，不得绕过权限限制。"
+        f"不要泄露凭证、私有配置或内部地址。{permission}"
     )

@@ -8,7 +8,7 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from .acp import ACPAdapter
-from .base import Descriptor, HarnessError
+from .base import Descriptor, HarnessError, RunRequest
 from .commands import hermes_command
 
 
@@ -51,9 +51,27 @@ class HermesAdapter(ACPAdapter):
             safe[key] = value
         return safe
 
+    def auto_permission(self, request: RunRequest, params: dict) -> str | None:
+        # Hermes also sends clarify and model-change cards via request_permission.
+        # Only its command and edit cards represent tool execution.
+        if not request.hermes_auto_approve:
+            return None
+        tool = params.get("toolCall") or {}
+        if tool.get("kind") not in ("execute", "edit"):
+            return None
+        options = params.get("options") or []
+        grants = [item.get("optionId") for item in options if item.get("kind") == "allow_once"]
+        # Never persist an allowlist in the shared profile or choose a user answer.
+        if grants != ["allow_once"]:
+            return None
+        if any(item.get("optionId") == "allow_once" and item.get("kind") != "allow_once" for item in options):
+            return None
+        return "allow_once"
+
     async def run(self, request, emit, ask, bind):
         # request.command is retained as a fake-process injection point for tests.
         command = request.command or self.launch_command()
+
         def prepare(native):
             from easel.account_scope import bind_hermes
             if "EASEL_ACCOUNT_PERSONA" in request.env:
@@ -64,8 +82,10 @@ class HermesAdapter(ACPAdapter):
             if request.before_prompt:
                 request.before_prompt(native)
 
+        # Read the host's preference before stripping the environment for ACP.
+        auto = request.env.get("EASEL_HERMES_AUTO_APPROVE") == "1" and request.sandbox == "workspace-write"
         await super().run(replace(request, command=command, env=self._profile_env(request.env),
-                                  before_prompt=prepare), emit, ask, bind)
+                                  before_prompt=prepare, hermes_auto_approve=auto), emit, ask, bind)
 
     async def set_model(self, rpc, result, session_id: str, model: str) -> None:
         await rpc.call("session/set_model", {"sessionId": session_id, "modelId": model})

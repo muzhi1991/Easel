@@ -117,12 +117,20 @@ OpenClaw 会话与供应商设置。内部 `Adapter.run` 契约统一事件、�
 | OpenClaw | 保留现有 gateway / CLI 路径 | 原有 OpenClaw 配置 | 原有策略 |
 | OpenCode | `opencode acp`，私有 stdio ACP v1 | `opencode auth login` | OpenCode 原生策略，ACP 权限请求交由 Web 确认 |
 | Codex | `codex app-server`，私有 stdio 原生 RPC | `codex login` 或原生配置 | 默认 workspace-write，网络受限；额外授权需逐次确认 |
-| Hermes Agent | `hermes --profile easel acp`，私有 stdio ACP v1 | 由 Hermes 的独立 `easel` profile 管理 | Hermes 原生策略；Easel 权限确认只提供允许本次 / 拒绝 |
+| Hermes Agent | `hermes --profile easel acp`，私有 stdio ACP v1 | 由 Hermes 的独立 `easel` profile 管理 | 默认逐次询问，本机可单独配置 Hermes 工具自动授权 |
 | 通用 ACP | 本机管理员配置的 argv | 对应 Agent 原生登录 | 对应 Agent 原生策略，不声称提供操作系统沙箱 |
 
 Codex 不必通过第三方 ACP 桥接，以免丢失原生流式事件和权限控制。ACP 作为可复用适配器，
 供 OpenCode 与后续实现 ACP 的 harness 接入；非 ACP 底座可在 registry 中注册独立 Adapter。
-不公开服务端口，不开启 `danger-full-access`，不自动批准工具权限。
+这些协议适配器使用私有连接。各引擎的工具授权策略单独配置。
+
+### 本机 Hermes 工具授权
+
+此 fork 可在运行服务的环境变量或本地 `.env` 设置 `EASEL_HERMES_AUTO_APPROVE=1`。默认关闭，移除或设为 `0` 恢复逐次询问。运行进程的环境变量优先。设置在新一轮请求开始时读取，不代答已经弹出的卡片。只读请求仍保留人工确认。
+
+只在信任所有访问者的实例启用。开关对该 Easel 服务下的全部画像生效。Hermes 可使用服务进程已有的系统权限执行命令和编辑文件，包括工作区外可访问的路径。该开关不授予系统管理员身份，也不修改个人 Hermes 的全局设置。
+
+Easel 在新会话及续聊中为当前轮次的 Hermes 命令和编辑请求逐次返回允许本次，不创建永久白名单。选择内容、确认切换模型等交互仍需用户决定。发布前确认和账号绑定规则保持不变。不要把提示词约束当成系统级隔离。
 
 ## 安装与配置
 

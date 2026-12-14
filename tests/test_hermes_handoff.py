@@ -231,3 +231,43 @@ def test_publish_requires_verified_identity_and_stable_scope(legacy, monkeypatch
     monkeypatch.setattr(web, '_check_account_whoami', change_during_check)
     with pytest.raises(web.HTTPException, match='核验期间'):
         asyncio.run(web.api_account_whoami(platform, force=True))
+
+
+def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, monkeypatch):
+    """Exercise the Web .env, real adapter, session reuse and handoff together."""
+    import sys
+    from easel.harnesses.hermes import HermesAdapter
+    from easel.harnesses.rpc import close_sessions
+
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    policy = tmp_path / '.env'
+    policy.write_text('EASEL_HERMES_AUTO_APPROVE=1\n')
+    monkeypatch.delenv('EASEL_HERMES_AUTO_APPROVE', raising=False)
+    monkeypatch.setattr(web, 'ENV_FILE', policy)
+    fixture = Path(__file__).parent / 'fixtures' / 'harness_rpc.py'
+    command = (sys.executable, str(fixture), 'hermes', '--fake-mode=hermes-tools')
+    monkeypatch.setattr(HermesAdapter, 'launch_command', lambda self: command)
+    asked = []
+
+    async def choose(_key, questions, _emit):
+        asked.append(questions[0]['header'])
+        return {'permission': ['2. Deny']}
+
+    async def chat(number):
+        req = web.ChatRequest(message='hello', sessionId='first', turnId=f'test{number}',
+                              conversationId='shared_first', revision=legacy.get('shared_first')['revision'])
+        assert (await web.api_chat(req))['response'] == '你好'
+
+    async def scenario():
+        try:
+            await chat(1)
+            await chat(2)
+            assert not asked
+            policy.write_text('EASEL_HERMES_AUTO_APPROVE=0\n')
+            await chat(3)
+            assert asked == ['执行授权'] * 3
+        finally:
+            await close_sessions()
+
+    monkeypatch.setattr(web, '_harness_ask', choose)
+    asyncio.run(scenario())

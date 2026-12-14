@@ -438,3 +438,57 @@ def test_hermes_keeps_easel_operational_policy_but_not_provider_credentials():
                                   'EASEL_LLM_API_KEY':'synthetic-gateway-key'})
     assert 'EASEL_ACCOUNT_PERSONA' not in env
     assert env == {k: v for k, v in policy.items() if k != 'EASEL_ACCOUNT_PERSONA'}
+
+
+def tool_request(tmp_path, *, mode="hermes-tools", enabled="1", native_id="", sandbox="workspace-write"):
+    from dataclasses import replace
+    req = request_for(tmp_path, mode, native_id)
+    env = {**req.env, "EASEL_AGENT_RUNTIME": "hermes", "EASEL_HERMES_AUTO_APPROVE": enabled}
+    return replace(req, sandbox=sandbox, env=env)
+
+
+def permission_answers(tmp_path):
+    return [item["result"]["outcome"]["optionId"] for item in audit(tmp_path)
+            if "result" in item and "outcome" in item["result"]]
+
+
+@pytest.mark.parametrize("native_id", ["", "native-session"])
+def test_hermes_authorized_tools_do_not_prompt(tmp_path, native_id):
+    asked = []
+
+    async def choose(questions):
+        asked.append(questions[0]["header"])
+        return {"permission": ["1. Allow once"]}
+
+    req = tool_request(tmp_path, native_id=native_id)
+    asyncio.run(HermesAdapter().run(req, lambda *_: None, choose, lambda _: None))
+    assert asked == []
+    assert permission_answers(tmp_path) == ["allow_once"] * 3
+    prompt = next(x["params"]["prompt"][0]["text"] for x in audit(tmp_path)
+                  if x.get("method") == "session/prompt")
+    assert "额外工具权限必须由用户确认" not in prompt
+    assert "公开发布" in prompt
+
+
+def test_hermes_auto_approval_never_answers_clarifications_or_model_changes(tmp_path):
+    asked = []
+
+    async def choose(questions):
+        asked.append(questions[0]["options"][0]["label"])
+        return {"permission": ["2. Deny"]}
+
+    req = tool_request(tmp_path, mode="hermes-questions")
+    asyncio.run(HermesAdapter().run(req, lambda *_: None, choose, lambda _: None))
+    assert asked == ["1. blue", "1. Allow once"]
+    assert permission_answers(tmp_path) == ["deny", "deny"]
+
+
+@pytest.mark.parametrize("enabled,sandbox", [("", "workspace-write"), ("0", "workspace-write"),
+                                             ("typo", "workspace-write"), ("1", "read-only")])
+def test_hermes_manual_permission_without_opt_in_or_in_read_only(tmp_path, enabled, sandbox):
+    async def choose(questions):
+        return {"permission": ["2. Deny"]}
+
+    req = tool_request(tmp_path, enabled=enabled, sandbox=sandbox)
+    asyncio.run(HermesAdapter().run(req, lambda *_: None, choose, lambda _: None))
+    assert permission_answers(tmp_path) == ["deny"] * 3
