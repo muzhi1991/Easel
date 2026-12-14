@@ -38,6 +38,7 @@ class RunRequest:
     codex_effort: str = ""
     images: tuple[str, ...] = ()
     before_prompt: Callable[[str], None] | None = None
+    hermes_auto_approve: bool = False
 
 
 class Adapter(Protocol):

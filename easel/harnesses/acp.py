@@ -15,6 +15,10 @@ from .rpc import connection
 class ACPAdapter:
     descriptor = Descriptor("acp", "通用 ACP", "ACP v1", "配置本机 ACP CLI，详见 docs/agent-harnesses.md")
 
+    def auto_permission(self, request: RunRequest, params: dict) -> str | None:
+        """An adapter may select a tool option for the active turn only."""
+        return None
+
     async def run(self, request: RunRequest, emit, ask, bind):
         session_id = request.native_id
         active = False
@@ -35,6 +39,8 @@ class ACPAdapter:
         async def respond(method, params):
             if method != "session/request_permission" or params.get("sessionId") != session_id:
                 raise HarnessError("不支持的 ACP 客户端请求")
+            if active and session_id and (choice := self.auto_permission(request, params)):
+                return {"outcome": {"outcome": "selected", "optionId": choice}}
             options = params.get("options") or []
             allowed = [option for option in options if option.get("kind") in ("allow_once", "reject_once")]
             if not allowed:
@@ -82,10 +88,10 @@ class ACPAdapter:
             rpc.session_info = result
             if request.model:
                 await self.set_model(rpc, result, session_id, request.model)
-            active = True
             prompt = harness_instructions(request) + "\n\n" + request.prompt
             if request.before_prompt:
                 request.before_prompt(session_id)
+            active = True
             pending = asyncio.create_task(rpc.call("session/prompt", {
                 "sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]},
                 timeout=request.timeout))
@@ -98,6 +104,8 @@ class ACPAdapter:
                 if result.get("stopReason") != "end_turn":
                     raise HarnessError(f"Agent 本轮未正常完成：{result.get('stopReason', 'unknown')}")
             except asyncio.CancelledError:
+                active = False
+
                 async def cancel_and_wait():
                     await rpc.send({"method": "session/cancel", "params": {"sessionId": session_id}})
                     await asyncio.shield(pending)

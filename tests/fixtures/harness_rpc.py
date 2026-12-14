@@ -52,6 +52,18 @@ def permission():
         pass
 
 
+def hermes_permission(kind, key):
+    options = [{"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+               {"optionId": "deny", "kind": "reject_once", "name": "Deny"}]
+    call = {"toolCallId": key, "kind": kind, "title": "example"}
+    if key.startswith("clarify-"):
+        call["rawInput"] = {"question": "pick one", "choices": ["blue"]}
+        options[0] = {"optionId": "choice-0", "kind": "allow_once", "name": "blue"}
+    send({"id": key, "method": "session/request_permission",
+          "params": {"sessionId": session_id, "toolCall": call, "options": options}})
+    assert receive()["id"] == key
+
+
 while True:
     message = receive()
     method = message.get("method")
@@ -132,6 +144,13 @@ while True:
     elif method in ("turn/start", "session/prompt"):
         if mode == "permission":
             permission()
+        if mode == "hermes-tools":
+            hermes_permission("execute", "perm-check-1")
+            hermes_permission("edit", "edit-approval-2")
+            hermes_permission("execute", "perm-check-3")
+        if mode == "hermes-questions":
+            hermes_permission("other", "clarify-1")
+            hermes_permission("other", "model-confirm-2")
         if mode in ("hang", "slow-cancel", "ignore-cancel"):
             pending_prompt = message
             if runtime == "codex":
