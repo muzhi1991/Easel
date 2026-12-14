@@ -7,48 +7,64 @@ const labels: Record<ChatRun['state'], string> = {
 };
 
 type RecoveryState = { turnId: string; run: ChatRun | null; busy: boolean; error: string };
+const QUEUE_CHECK_MS = 3000;
 
 /** Recovery reads saved state; no action here sends the original prompt again. */
-export default function RunRecovery({ turnId }: { turnId: string }) {
-  const [snapshot, setSnapshot] = useState<RecoveryState>({ turnId, run: null, busy: true, error: '' });
-  const generation = useRef(0);
+export default function RunRecovery({ turnId, streaming = false }: { turnId: string; streaming?: boolean }) {
+  const [snapshot, setSnapshot] = useState<RecoveryState>({ turnId, run: null, busy: false, error: '' });
+  const lifetime = useRef<AbortSignal | null>(null);
   const { run, busy, error } = snapshot.turnId === turnId
-    ? snapshot : { run: null, busy: true, error: '' };
+    ? snapshot : { run: null, busy: false, error: '' };
 
   useEffect(() => {
-    const epoch = ++generation.current;
+    const owner = new AbortController();
+    lifetime.current = owner.signal;
+    return () => owner.abort();
+  }, [turnId, streaming]);
+
+  useEffect(() => {
+    // Only an actual local queue needs another check. Manual actions take priority.
+    if (busy || error || (run && !(run.state === 'queued' && run.local_supervisor))) return;
     const controller = new AbortController();
-    void fetchChatRun(turnId, controller.signal).then(value => {
-      if (generation.current === epoch && !controller.signal.aborted) {
+    const read = () => fetchChatRun(turnId, controller.signal).then(value => {
+      if (!controller.signal.aborted) {
         setSnapshot({ turnId, run: value, busy: false, error: '' });
       }
     }).catch((e: Error) => {
-      if (generation.current === epoch && !controller.signal.aborted) {
-        setSnapshot({ turnId, run: null, busy: false, error: e.message });
+      if (!controller.signal.aborted) {
+        setSnapshot({ turnId, run, busy: false, error: e.message });
       }
     });
-    return () => { ++generation.current; controller.abort(); };
-  }, [turnId]);
+    // The UI assigns a turn ID before the server even admits the request.
+    const timer = streaming || run ? setTimeout(read, QUEUE_CHECK_MS) : undefined;
+    if (timer === undefined) void read();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      controller.abort();
+    };
+  }, [turnId, streaming, run, busy, error]);
 
   const inspect = async (action?: 'reconcile' | 'cancel-queued') => {
-    if (busy) return;
-    const epoch = generation.current;
-    const current = () => generation.current === epoch;
+    const signal = lifetime.current;
+    if (busy || !signal || signal.aborted) return;
     setSnapshot({ turnId, run, busy: true, error: '' });
     try {
       const value = action && run?.tracking === 'persisted' && run.version
         ? await updateChatRun(turnId, action, run.version)
-        : await fetchChatRun(turnId);
-      if (current()) setSnapshot({ turnId, run: value, busy: false, error: '' });
+        : await fetchChatRun(turnId, signal);
+      if (!signal.aborted) setSnapshot({ turnId, run: value, busy: false, error: '' });
     } catch (e) {
-      if (!current()) return;
+      if (signal.aborted) return;
       const message = e instanceof Error ? e.message : '任务状态暂不可读取';
       let value = run;
       // Refresh stale revisions, but never retry a mutation automatically.
-      try { value = await fetchChatRun(turnId); } catch { /* keep last known state */ }
-      if (current()) setSnapshot({ turnId, run: value, busy: false, error: message });
+      try { value = await fetchChatRun(turnId, signal); } catch { /* keep last known state */ }
+      if (!signal.aborted) setSnapshot({ turnId, run: value, busy: false, error: message });
     }
   };
+
+  if (!run && !error) return null;
+  if (streaming && (run?.state === 'succeeded' || (run?.state === 'running' && run.local_supervisor))) return null;
 
   return <section className="card" style={{ padding: '16px', marginBlock: '12px' }} aria-label="任务恢复" aria-busy={busy}>
     <p role="status">任务状态：{run ? labels[run.state] : '尚未读取'}</p>

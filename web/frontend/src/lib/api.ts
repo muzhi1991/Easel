@@ -799,7 +799,7 @@ export function streamChat(
   onHeartbeat?: (note: string) => void,
   thinking?: ThinkingLevel,
   sharedTurn?: SharedTurn,
-  onSubmitted?: () => void,
+  onSubmitted?: (replay: boolean) => void,
   onQuestionClosed?: (q: ChatQuestionClosed) => void,
 ): AbortController {
   const controller = new AbortController();
@@ -929,7 +929,7 @@ export function streamChat(
           }
           if (res.ok) {
             submitted = true;
-            onSubmitted?.();
+            onSubmitted?.(!first);
             if (!first) onActivity?.('⏳ 已重新连接，后台继续处理中…');
           }
           if (await consume(res)) return;
@@ -973,6 +973,7 @@ export function streamChat(
 export interface ChatRun {
   turn_id: string;
   tracking: 'persisted' | 'legacy';
+  local_supervisor?: boolean;
   state: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted' | 'unknown';
   backend?: string;
   version?: number;

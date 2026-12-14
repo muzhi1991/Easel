@@ -21,10 +21,13 @@ function nodes(tree, type, found = []) {
 }
 function harness() {
   const slots = [], pending = [], reads = [], writes = [];
+  const timers = new Map();
   let cursor = 0, mounted = true, writesAfterUnmount = 0;
   const module = { exports: {} };
   runInNewContext(outputText, {
     exports: module.exports, AbortController,
+    setTimeout(fn, delay) { timers.set(fn, delay); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
     require: name => name === 'react' ? {
       useState(value) {
         const index = cursor++;
@@ -48,12 +51,73 @@ function harness() {
   });
   return {
     reads, writes,
-    render(id) { cursor = 0; const tree = module.exports.default({ turnId: id }); pending.splice(0).forEach(effect => effect()); return tree; },
+    render(id, streaming = false) {
+      cursor = 0;
+      const tree = module.exports.default({ turnId: id, streaming });
+      pending.splice(0).forEach(effect => effect());
+      return tree;
+    },
+    timers,
+    tick() {
+      assert.deepEqual([...timers.values()], [3000]);
+      const [fn] = timers.keys();
+      timers.delete(fn);
+      fn();
+    },
     unmount() { mounted = false; slots.forEach(slot => slot?.cleanup?.()); },
     get writesAfterUnmount() { return writesAfterUnmount; },
   };
 }
 const run = (id, state) => ({ turn_id: id, tracking: 'persisted', backend: 'hermes', version: 2, state });
+
+test('a prompt that starts streaming promptly never needs a status read', () => {
+  const h = harness();
+  assert.equal(h.render('turn', true), null);
+  h.unmount();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.reads.length, 0);
+});
+
+test('a real queue can be cancelled and disappears once its local worker starts', async () => {
+  const h = harness();
+  assert.equal(h.render('turn', true), null);
+  assert.equal(h.reads.length, 0);
+  h.tick();
+  h.reads[0].resolve({ ...run('turn', 'queued'), local_supervisor: true }); await flush();
+  const labels = nodes(h.render('turn', true), 'button').map(b => b.props.children);
+  assert.deepEqual(labels, ['刷新状态', '取消排队']);
+  h.tick();
+  h.reads[1].resolve({ ...run('turn', 'running'), local_supervisor: true }); await flush();
+  assert.equal(h.render('turn', true), null);
+  assert.equal(h.timers.size, 0);
+  assert.deepEqual(h.writes, []);
+});
+
+for (const [state, local, label] of [
+  ['running', true, null], ['succeeded', false, null], ['running', false, '核验执行状态'],
+  ['queued', false, '取消排队'], ['unknown', false, '刷新状态'],
+]) {
+  test(`replay with ${state} and local supervisor=${local} does not keep polling`, async () => {
+    const h = harness();
+    h.render('turn', true); h.tick();
+    h.reads[0].resolve({ ...run('turn', state), local_supervisor: local }); await flush();
+    const panel = h.render('turn', true);
+    if (label) assert.ok(nodes(panel, 'button').some(b => b.props.children === label));
+    else assert.equal(panel, null);
+    assert.equal(h.timers.size, 0);
+    assert.deepEqual(h.writes, []);
+  });
+}
+
+test('a disconnect exposes recovery even if a delayed stream check comes back late', async () => {
+  const h = harness();
+  h.render('turn', true); h.tick();
+  h.render('turn', false);
+  h.reads[1].resolve({ ...run('turn', 'running'), local_supervisor: true }); await flush();
+  h.reads[0].resolve(run('turn', 'queued')); await flush();
+  assert.deepEqual(nodes(h.render('turn', false), 'button').map(b => b.props.children), ['刷新状态', '核验执行状态']);
+  assert.deepEqual(h.writes, []);
+});
 
 test('a late read from the previous task cannot replace the current task', async () => {
   const h = harness();

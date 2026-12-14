@@ -438,7 +438,7 @@ export default function App() {
     });
   }, [refreshShared, reportHistoryError]);
 
-  const clearStream = useCallback((sessionId: string) => {
+  const clearStream = useCallback((sessionId: string, failed = false) => {
     const pending = finalizers.current.get(sessionId);
     if (pending?.timer) clearTimeout(pending.timer);
     finalizers.current.delete(sessionId);
@@ -450,7 +450,9 @@ export default function App() {
       // Keep the final bubble until its persisted page arrives. Removing it
       // between two network requests would shrink the thread and steal scroll.
       finishingStreams.current.add(sessionId);
-      setStreams((prev) => ({ ...prev }));
+      setStreams((prev) => failed && prev[sessionId]
+        ? { ...prev, [sessionId]: { ...prev[sessionId], recovery: 'manual' } }
+        : { ...prev });
       return;
     }
     setStreams((prev) => {
@@ -487,7 +489,7 @@ export default function App() {
           thinking: owner.thinking || undefined, activity: owner.steps.join('\n') || undefined,
           questions: owner.questions.length ? [...owner.questions] : undefined,
         }, sessionKey);
-        clearStream(sessionId);
+        clearStream(sessionId, !!error);
         try { sessionStorage.removeItem(`easel_pending_turn:${sessionId}`); } catch {}
       },
     };
@@ -539,6 +541,24 @@ export default function App() {
     });
   }, [closeQuestion]);
 
+  const streamActivity = useCallback((sessionId: string, owner: typeof streamAcc.current[string], activity: string) => {
+    if (streamAcc.current[sessionId] !== owner) return;
+    if (owner.steps.at(-1) !== activity) owner.steps.push(activity);
+    setStreams((p) => p[sessionId]
+      ? { ...p, [sessionId]: { ...p[sessionId], activity, stillWorking: undefined } } : p);
+  }, []);
+
+  const streamRecovery = useCallback((sessionId: string, owner: typeof streamAcc.current[string],
+    recovery: 'replay' | 'manual') => {
+    if (streamAcc.current[sessionId] !== owner) return;
+    setStreams((p) => {
+      const stream = p[sessionId];
+      if (!stream || stream.recovery === recovery) return p;
+      const activity = recovery === 'manual' ? '⏳ 连接中断，正在自动续接…' : stream.activity;
+      return { ...p, [sessionId]: { ...stream, recovery, activity, stillWorking: undefined } };
+    });
+  }, []);
+
   // 启动一次流式（fetch + 累积 + 回调）——只管流，不动消息列表
   const startStream = useCallback((
     sessionId: string,
@@ -584,19 +604,8 @@ export default function App() {
         // 有真实思考流 → 清掉防呆提示（不再显示「未卡住」）
         setStreams((p) => (p[sessionId] ? { ...p, [sessionId]: { ...p[sessionId], thinking: a.thinking, stillWorking: undefined } } : p));
       },
-      (status) => {
-        const a = streamAcc.current[sessionId]; if (a !== owner) return;
-        if (a.steps[a.steps.length - 1] !== status) a.steps.push(status);
-        // 有真实活动状态 → 清掉防呆提示，让真实状态占据活动行
-        setStreams((p) => (p[sessionId] ? { ...p, [sessionId]: { ...p[sessionId], activity: status, stillWorking: undefined } } : p));
-      },
-      // onInterrupted：SSE 被中断（长任务时代理掐断），但后端仍在跑并会落盘完整结果。
-      // streamChat 会按 eventId 自动重连并补发遗漏事件；这里只更新用户可见状态。
-      () => {
-        if (streamAcc.current[sessionId] !== owner) return;
-        setStreams((p) => (p[sessionId]
-          ? { ...p, [sessionId]: { ...p[sessionId], activity: '⏳ 连接中断，正在自动续接…' } } : p));
-      },
+      (status) => streamActivity(sessionId, owner, status),
+      () => streamRecovery(sessionId, owner, 'manual'),
       turnId,
       false,
       undefined,
@@ -610,10 +619,13 @@ export default function App() {
       (note) => { if (streamAcc.current[sessionId] === owner) setStreams((p) => (p[sessionId] ? { ...p, [sessionId]: { ...p[sessionId], stillWorking: note } } : p)); },
       thinking,
       sharedTurn,
-      () => resolve(true),
+      (replay) => {
+        if (replay) streamRecovery(sessionId, owner, 'replay');
+        resolve(true);
+      },
       (closed) => closeQuestion(sessionId, closed),
     );
-  }), [finalizeStream, closeQuestion, receiveQuestion]);
+  }), [finalizeStream, closeQuestion, receiveQuestion, streamActivity, streamRecovery]);
 
   // 刷新/重开页面后按 eventId=0 重放当前 job，再继续实时 tail；旧任务无事件日志时退回最终快照。
   const resumePendingTurn = useCallback((sessionId: string) => {
@@ -626,7 +638,7 @@ export default function App() {
     try { if (s.source !== 'server') turnId = sessionStorage.getItem(`easel_pending_turn:${sessionId}`) || turnId; } catch { /* use persisted id */ }
     const owner = { content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[] };
     streamAcc.current[sessionId] = owner;
-    setStreams((p) => ({ ...p, [sessionId]: { content: '', thinking: '', activity: '⏳ 正在接回上一轮结果…', questions: [] } }));
+    setStreams((p) => ({ ...p, [sessionId]: { content: '', thinking: '', recovery: 'replay', activity: '⏳ 正在接回上一轮结果…', questions: [] } }));
     typingBuf.current[sessionId] = '';
     startTypingPump(sessionId);
     if (!turnId) {
@@ -651,13 +663,8 @@ export default function App() {
         finalizeStream(sessionId, owner, undefined, err);
       },
       (chunk) => { const a = streamAcc.current[sessionId]; if (a === owner) a.thinking = (a.thinking + chunk).slice(-4000); },
-      (status) => {
-        const a = streamAcc.current[sessionId]; if (a !== owner) return;
-        if (a.steps[a.steps.length - 1] !== status) a.steps.push(status);
-        setStreams((p) => (p[sessionId] ? { ...p, [sessionId]: { ...p[sessionId], activity: status } } : p));
-      },
-      () => { if (streamAcc.current[sessionId] === owner) setStreams((p) => (p[sessionId]
-        ? { ...p, [sessionId]: { ...p[sessionId], activity: '⏳ 正在自动续接…' } } : p)); },
+      (status) => streamActivity(sessionId, owner, status),
+      () => streamRecovery(sessionId, owner, 'manual'),
       turnId,
       true,
       () => {
@@ -673,14 +680,14 @@ export default function App() {
               content: '上一轮任务记录不可恢复，执行结果尚未确认。请先检查已有结果及外部操作记录，再决定是否发起新任务。',
             });
           }
-          clearStream(sessionId);
+          clearStream(sessionId, r.status !== 'done');
           try { sessionStorage.removeItem(`easel_pending_turn:${sessionId}`); } catch { /* ignore */ }
         }).catch(() => {
           if (streamAcc.current[sessionId] !== owner) return;
           appendAssistant(sessionId, {
             role: 'assistant', content: '暂时无法读取上一轮结果。请先核验已有结果，不要直接重复执行外部操作。',
           });
-          clearStream(sessionId);
+          clearStream(sessionId, true);
         });
       },
       undefined,   // attachments: 恢复轮次无新附件
@@ -689,10 +696,10 @@ export default function App() {
       },
       // onHeartbeat：同上，独立的「未卡住」提示，不覆盖 activity/thinking。
       (note) => { if (streamAcc.current[sessionId] === owner) setStreams((p) => (p[sessionId] ? { ...p, [sessionId]: { ...p[sessionId], stillWorking: note } } : p)); },
-      undefined, undefined, undefined,
+      undefined, undefined, () => streamRecovery(sessionId, owner, 'replay'),
       (closed) => closeQuestion(sessionId, closed),
     );
-  }, [appendAssistant, clearStream, finalizeStream, closeQuestion, receiveQuestion]);
+  }, [appendAssistant, clearStream, finalizeStream, closeQuestion, receiveQuestion, streamActivity, streamRecovery]);
 
   // 活跃会话确定后（含挂载首刷）尝试恢复它悬空的一轮
   useEffect(() => {

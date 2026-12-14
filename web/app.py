@@ -3826,6 +3826,11 @@ def _save_turn(sk: str, status: str, text: str, extra: dict | None = None) -> No
 _BG_TASKS: set = set()
 _DIRECT_CHAT_TASKS: set = set()
 
+
+def _chat_task_name(turn_id: str) -> str:
+    return f"chat:{turn_id}"
+
+
 # 正在跑的对话 openclaw 进程（sk→proc），供用户**显式「停止」**终止；断线**不**经此路径（断线不杀）。
 _RUNNING_CHAT: dict = {}
 # 被用户显式停止的会话 key：supervisor 据此把本轮当作正常「已停止」收尾（不报「被中断」、释放会话锁）。
@@ -4250,7 +4255,11 @@ async def api_chat_job_status(turn_id: str):
     except (OSError, sqlite3.Error, UnsupportedSchema):
         raise HTTPException(503, "任务状态暂不可读取，请保留数据并检查存储") from None
     if record is not None:
-        return {**asdict(record), "tracking": "persisted", "live_status": "not_checked", "can_resume": False}
+        # UI hint only. Another process or a remote tool may still be running.
+        task_name = _chat_task_name(turn_id)
+        local_supervisor = any(t.get_name() == task_name and not t.done() for t in _BG_TASKS)
+        return {**asdict(record), "tracking": "persisted", "live_status": "not_checked",
+                "local_supervisor": local_supervisor, "can_resume": False}
     if _job_event_file(turn_id).is_file():
         return {"turn_id": turn_id, "tracking": "legacy", "state": "unknown",
                 "live_status": "not_checked", "can_resume": False}
@@ -5061,7 +5070,7 @@ async def api_chat_stream(req: ChatRequest):
             finally:
                 _NAMING_TURNS.pop(naming_token, None)
 
-    task = asyncio.create_task(supervised_shared_turn())
+    task = asyncio.create_task(supervised_shared_turn(), name=_chat_task_name(req.turnId))
     _BG_TASKS.add(task)
 
     def _bg_done(t):
