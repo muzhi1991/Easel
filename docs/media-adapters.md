@@ -546,4 +546,4 @@ Chrome实查设置→配音：内网Qwen和Fish同一列表，Qwen为默认、Fi
 
 ### ChatGPT 订阅生图
 
-在设置页的生图表添加 ChatGPT 订阅实例并选为默认。该适配器使用 Easel 专用 OpenClaw profile 的 Codex OAuth 调用原生生图，将结果保存到项目输出路径，通用和电商生图共享此默认值。探活仅检查授权，账号权限和额度以实际出图为准。启用可信 Fake-IP 代理的部署升级 OpenClaw 后需复验官方 Codex 生图域名的 RFC2544 兼容性。
+在设置页的生图表添加 ChatGPT 订阅实例并选为默认。该适配器按当前执行引擎使用专用 profile 的 Codex OAuth，将结果保存到项目输出路径，通用和电商生图共享此默认值。Hermes 模式使用 `easel` profile 的 `openai-codex` 原生图像插件。探活和生成在 Hermes 自己的 Python 环境内执行。插件不可用时返回错误，不回落到 OpenClaw。切换后用无隐私样例分别验证生成、参考图编辑和落盘。服务可能调整尺寸，检查返回的 `actualSizes` 与 `ignoredOverrides`。探活仅检查授权，账号权限和额度以实际出图为准。启用可信 Fake-IP 代理的部署升级 OpenClaw 后需复验官方 Codex 生图域名的 RFC2544 兼容性。

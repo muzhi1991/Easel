@@ -84,6 +84,8 @@ class ACPAdapter:
                 await self.set_model(rpc, result, session_id, request.model)
             active = True
             prompt = harness_instructions(request) + "\n\n" + request.prompt
+            if request.before_prompt:
+                request.before_prompt(session_id)
             pending = asyncio.create_task(rpc.call("session/prompt", {
                 "sessionId": session_id, "prompt": [{"type": "text", "text": prompt}]},
                 timeout=request.timeout))

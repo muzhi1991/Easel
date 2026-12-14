@@ -16,7 +16,15 @@ def runtime():
         from easel_media_adapters import MediaRuntime
     except ImportError as exc:
         raise RuntimeError("媒体适配包未安装，请运行 .venv/bin/python -m pip install -e integrations/media-adapters") from exc
-    return MediaRuntime()
+    from easel.direct_api import read_settings
+    from easel.harnesses.store import settings
+    root = Path(__file__).resolve().parents[1]
+    runtime_id = settings(root / 'outputs', read_settings(root / '.env'))['runtime']
+    from easel.runtime_env import proxy_environment
+    env = proxy_environment(dict(os.environ), "127.0.0.1,localhost", env_file=root / '.env')
+    proxies = {k: v for k, v in env.items() if k.lower() in
+               ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
+    return MediaRuntime(agent_runtime=runtime_id, proxy_env=proxies)
 
 
 def transcribe(source: Path, *, language: str = "auto", provider: str | None = None,

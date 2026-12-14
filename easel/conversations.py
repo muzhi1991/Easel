@@ -12,6 +12,8 @@ import sqlite3
 import time
 import uuid
 
+from . import hermes_history
+
 
 class Conflict(Exception):
     pass
@@ -35,6 +37,7 @@ class Conversations:
                        '(id TEXT PRIMARY KEY, data TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0)')
             db.execute('CREATE TABLE IF NOT EXISTS turns (id TEXT PRIMARY KEY, conversation TEXT NOT NULL)')
             db.execute('BEGIN IMMEDIATE')
+            hermes_history.schema(db)
             if 'summary' not in {row[1] for row in db.execute('PRAGMA table_info(conversations)')}:
                 # One transactional migration; subsequent list reads never load
                 # message blobs. All writes keep the summary in the same commit.
@@ -116,6 +119,9 @@ class Conversations:
             self._check(data, revision)
             if 'persona' in changes and changes['persona'] != data.get('persona') and data['messages']:
                 raise Conflict('已有对话的画像不能修改，请新建对话')
+            if 'persona' in changes:
+                db.execute('UPDATE hermes_sessions SET persona=? WHERE conversation=?',
+                           (changes['persona'] or '', identifier))
             data.update(changes)
             if 'title' in changes:
                 data['titleLocked'] = True
@@ -155,7 +161,7 @@ class Conversations:
             # Keep only the tombstone, not the deleted transcript.
             db.execute('UPDATE conversations SET deleted=1, data=?, summary=NULL WHERE id=?', ('{}', identifier))
 
-    def begin(self, identifier, revision, turn_id, message, title, truncate_at=None):
+    def begin(self, identifier, revision, turn_id, message, title, truncate_at=None, *, hermes=False):
         with self.transaction() as db:
             data = self._get(db, identifier)
             self._check(data, revision)
@@ -163,6 +169,8 @@ class Conversations:
                 raise Conflict('此会话正在回复中，请等待完成或先停止')
             if db.execute('SELECT 1 FROM turns WHERE id=?', (turn_id,)).fetchone():
                 raise Conflict('此轮消息已提交，请刷新接回结果')
+            if hermes:
+                hermes_history.begin(db, data, turn_id, truncate_at is not None)
             if truncate_at is not None:
                 if not 0 <= truncate_at < len(data['messages']) or data['messages'][truncate_at]['role'] != 'user':
                     raise Conflict('重试的消息已变化，请刷新后重试')
@@ -186,6 +194,7 @@ class Conversations:
                 if not data.get('titleLocked', True):
                     data['title'] = artifact_title
             data['messages'].append(message)
+            hermes_history.finish(db, identifier, turn_id, context_complete)
             if context_complete:
                 data.pop('contextPending', None)
             data.pop('pendingTurnId', None)

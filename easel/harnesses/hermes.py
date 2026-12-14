@@ -30,7 +30,8 @@ class HermesAdapter(ACPAdapter):
             "LANG", "LC_ALL", "LC_CTYPE", "TERM", "COLORTERM", "PWD",
             "HERMES_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
             "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
-            "EASEL_ROOT", "EASEL_AGENT_RUNTIME", "EASEL_ACCOUNT_PERSONA", "REMOTION_PROJECT",
+            # The daemon can outlive this ACP viewer. Resolve the persona from the native ID.
+            "EASEL_ROOT", "EASEL_AGENT_RUNTIME", "REMOTION_PROJECT",
             "EASEL_PUBLISH_MODE", "EASEL_CALENDAR_AUTORECORD",
             "EASEL_MAX_SKILLS_IN_PROMPT", "EASEL_MAX_SKILLS_PROMPT_CHARS",
         }
@@ -53,8 +54,18 @@ class HermesAdapter(ACPAdapter):
     async def run(self, request, emit, ask, bind):
         # request.command is retained as a fake-process injection point for tests.
         command = request.command or self.launch_command()
-        await super().run(replace(request, command=command, env=self._profile_env(request.env)),
-                          emit, ask, bind)
+        def prepare(native):
+            from easel.account_scope import bind_hermes
+            if "EASEL_ACCOUNT_PERSONA" in request.env:
+                try:
+                    bind_hermes(request.cwd, native, request.env["EASEL_ACCOUNT_PERSONA"])
+                except (OSError, ValueError) as exc:
+                    raise HarnessError("无法确认 Hermes 账号画像，已停止提交") from exc
+            if request.before_prompt:
+                request.before_prompt(native)
+
+        await super().run(replace(request, command=command, env=self._profile_env(request.env),
+                                  before_prompt=prepare), emit, ask, bind)
 
     async def set_model(self, rpc, result, session_id: str, model: str) -> None:
         await rpc.call("session/set_model", {"sessionId": session_id, "modelId": model})

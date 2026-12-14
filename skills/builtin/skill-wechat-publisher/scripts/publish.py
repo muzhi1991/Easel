@@ -515,6 +515,9 @@ def publish_from_brief(
     sections = parsed["sections"]
 
     # 账号解析: CLI > frontmatter > 全局激活
+    from easel import account_scope
+    if account_scope.managed() and fm.get("account") not in (None, "", "web"):
+        raise ConfigError("原稿指定了其他公众号，请核对当前画像后再存稿")
     final_account = account_name or fm.get("account")
     if final_account:
         set_account(final_account)

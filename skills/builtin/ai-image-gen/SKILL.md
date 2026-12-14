@@ -27,7 +27,7 @@ layer: produce
 ### 模型选择规则
 
 - 普通生图和重跑均使用设置页默认实例；用户指定其他模型时用 `--provider` 选择已配置实例。对比图按用户要求分别生成并标明实际模型。
-- 订阅实例通过 Easel 的 OpenClaw profile 调用 Codex OAuth。使用项目虚拟环境执行共享脚本，以便写入可回传的图片文件。实际尺寸以输出文件为准。
+- 订阅实例按 Easel 当前引擎使用相应的专用 profile。Hermes 模式走 `openai-codex` 图像插件，无需启动旧网关。使用项目虚拟环境执行共享脚本，以便写入可回传的图片文件。实际尺寸以输出文件为准。
 - 编辑前检查 `supports_edit`；订阅支持单图编辑，不能传 mask。超时或提交状态未知时不自动重交；需要切换供应商时向用户说明。
 
 没有 image 默认实例时沿用 `.env` 的 `IMG_BASE_URL`、`IMG_MODEL`、`IMG_API_KEY`。显式 `--provider legacy` 也可调用该旧配置；OpenAI 兼容走同步接口，apimart 走异步接口。

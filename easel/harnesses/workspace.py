@@ -28,6 +28,19 @@ def harness_instructions(request: RunRequest) -> str:
     documents = "\n\n".join(
         f"## 共享工作区：{document.name}\n\n{document.read_text(encoding='utf-8')}"
         for document in workspace_documents(root))
+    if runtime == "hermes":
+        # Private, cross-persona instructions only. Never glob USER/MEMORY or another profile.
+        rules = Path.home() / ".config" / "easel" / "hermes-instructions.md"
+        if rules.is_file():
+            documents += "\n\n" + rules.read_text(encoding="utf-8")
+        documents += (
+            "\n当前运行在 Easel 创作会话。仓库根的开发约定只适用于修改源代码。"
+            "使用项目技能时必须运行项目根下的脚本，禁止执行 Hermes skills 副本中的账号脚本。"
+            "通过本轮已绑定的账号操作，不自行选择账号，不修改账号环境。"
+            "账号归属或登录无法确定时只保存本地草稿。"
+            "仅按当前画像读写对应的 memory.md，通用模式不读取任何画像记忆。"
+            "生图和编辑都通过项目 skills/shared/scripts/ai_image.py，使用设置页选定的实例。"
+        )
     return (
         documents + "\n\n## 运行时项目根与执行引擎\n\n"
         f"当前执行引擎：{runtime}；权限范围：{request.sandbox}。"

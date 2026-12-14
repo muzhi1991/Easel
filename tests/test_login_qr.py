@@ -796,7 +796,7 @@ def web_functions():
         node.decorator_list = []
     from easel import account_scope
     env = {"account_scope": account_scope, "json": json, "subprocess": subprocess, "sys": sys, "asyncio": asyncio,
-           "_LOGIN_START_LOCKS": {}}
+           "_LOGIN_START_LOCKS": {}, "_account_changed": lambda platform: None}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), "web/app.py", "exec"), env)
     return env
 

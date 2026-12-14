@@ -7,16 +7,78 @@ from contextvars import ContextVar
 import hashlib
 import json
 import os
+import uuid
 from pathlib import Path
 
-from easel.persona import valid_persona_name
+from easel.persona import valid_persona_name, PROJECT_ROOT
+from easel.harnesses.store import write_json
 
 current_persona: ContextVar[str | None] = ContextVar('account_persona', default=None)
 
 
+def _hermes_file(root, native):
+    digest = hashlib.sha256(native.encode()).hexdigest()
+    return root / 'outputs' / '_sessions' / 'account-scopes' / 'hermes' / (digest + '.json')
+
+
+def _revision_file(root, selected):
+    digest = hashlib.sha256(selected.encode()).hexdigest()
+    return root / 'outputs' / '_sessions' / 'account-scopes' / ('revision-' + digest + '.json')
+
+
+def revision(root, selected):
+    path = _revision_file(root, selected)
+    return json.loads(path.read_text())['revision'] if path.is_file() else 'initial'
+
+
+def invalidate(root, selected):
+    write_json(_revision_file(root, selected), {'revision': uuid.uuid4().hex})
+
+
+def bind_hermes(root, native, selected):
+    """ACP is a viewer. The daemon supplies HERMES_SESSION_ID, not the viewer's env."""
+    if not native or selected is None or (selected and not valid_persona_name(selected)):
+        raise ValueError('Hermes 账号画像缺失或无效')
+    path = _hermes_file(root, native)
+    version = revision(root, selected)
+    if path.exists():
+        previous = json.loads(path.read_text())
+        if previous.get('persona') != selected:
+            raise ValueError('Hermes 账号画像与已保存的绑定不同')
+    write_json(path, {'persona': selected, 'revision': version})
+    return path
+
+
+def managed():
+    return ('HERMES_SESSION_ID' in os.environ or os.environ.get('EASEL_MANAGED_ACCOUNT') == '1'
+            or os.environ.get('EASEL_AGENT_RUNTIME') == 'hermes'
+            or Path(os.environ.get('HERMES_HOME', '')).parts[-2:] == ('profiles', 'easel'))
+
+
+def _hermes_persona(native):
+    try:
+        scope = json.loads(_hermes_file(PROJECT_ROOT, native).read_text())
+        selected = scope['persona']
+        if (not native or not isinstance(selected, str)
+                or scope['revision'] != revision(PROJECT_ROOT, selected)
+                or os.environ.get('EASEL_ACCOUNT_PERSONA', selected) != selected):
+            raise ValueError
+        return selected
+    except (KeyError, OSError, ValueError, TypeError) as exc:
+        raise ValueError('Hermes 画像绑定缺失或账号已变化，已停止账号操作') from exc
+
+
 def persona() -> str:
     value = current_persona.get()
-    value = os.environ.get('EASEL_ACCOUNT_PERSONA', '') if value is None else value
+    if 'HERMES_SESSION_ID' in os.environ:
+        bound = _hermes_persona(os.environ['HERMES_SESSION_ID'])
+        if value is not None and value != bound:
+            raise ValueError('当前画像与 Hermes 绑定不一致')
+        value = bound
+    elif value is None:
+        if managed() and 'EASEL_ACCOUNT_PERSONA' not in os.environ:
+            raise ValueError('账号画像缺失')
+        value = os.environ.get('EASEL_ACCOUNT_PERSONA', '')
     if value and not valid_persona_name(value):
         raise ValueError('无效的账号画像')
     return value
@@ -34,21 +96,29 @@ def directory(legacy: Path) -> Path:
 
 def browser_base(explicit=None) -> Path:
     # An active persona always wins over old commands containing --profile-base.
-    if persona():
+    if persona() or managed():
         return directory(Path.home() / '.easel-browser-profiles')
     return Path(explicit).expanduser() if explicit else Path.home() / '.easel-browser-profiles'
 
 
 def environment(env: dict) -> dict:
-    return {**env, 'EASEL_ACCOUNT_PERSONA': persona()}
+    return {**env, 'EASEL_ACCOUNT_PERSONA': persona(), 'EASEL_MANAGED_ACCOUNT': '1'}
 
 
 def cache_key(platform: str) -> str:
     return f'{key()}:{platform}' if key() else platform
 
 
-def cookie_path(root: Path) -> Path:
-    return browser_base() / 'cookies.json' if key() else root / 'cookies.json'
+def cookie_path(root: Path, explicit=None) -> Path:
+    selected = persona()
+    target = browser_base() / 'cookies.json' if selected else root / 'cookies.json'
+    if explicit:
+        requested = Path(explicit).expanduser()
+        if managed() and requested.resolve() != target.resolve():
+            raise ValueError('账号路径与当前画像不一致，已停止操作')
+        if not selected and not managed():
+            return requested
+    return target
 
 
 def wechat_config(legacy: Path) -> Path:

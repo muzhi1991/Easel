@@ -36,7 +36,7 @@ const REST = '[^\\s`|~～<>"\'“”‘’()\\[\\]{}:,;，。；：！？、（�
 const OUT_RE = new RegExp(`(?<![A-Za-z0-9:.\\/])outputs\\/(?:${REST})+`, 'g');
 
 /** 将代码与已有链接独立分段，避免把链接标签和代码当作裸路径处理。 */
-const PROTECT = /(```[\s\S]*?```|`[^`\n]*`|\[[^\]]*\]\([^)\n]*\))/g;
+const PROTECT = /(```[\s\S]*?```|`[^`\n]*`|\[[^\]]*\]\((?:[^()\n]|\([^()\n]*\))*\))/g;
 
 function toMediaUrl(outputsPath: string): string {
   const rel = outputsPath.replace(/^outputs\//, '');

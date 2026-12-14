@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import {
   createSchedule, executeSkill, runAgent, streamChat,
-  fetchAccounts, publishNow, publishStatus, submitPublishSms, fetchOutputs, mediaUrl,
+  fetchAccounts, accountWhoami, publishNow, publishStatus, submitPublishSms, fetchOutputs, mediaUrl,
 } from '../lib/api';
 import type { AccountItem, OutputFile } from '../lib/api';
 import { loadPublishDraft, savePublishDraft } from '../lib/store';
@@ -97,7 +97,13 @@ export default function PublishPage({ persona }: PublishPageProps) {
 
   // 登录态 + 可选媒体列表
   useEffect(() => {
-    fetchAccounts(persona).then(setAccounts).catch(() => { /* 忽略 */ });
+    let active = true;
+    setAccounts([]);
+    fetchAccounts(persona).then((rows) => { if (active) setAccounts(rows); }).catch(() => {});
+    return () => { active = false; };
+  }, [persona]);
+
+  useEffect(() => {
     fetchOutputs().then((roots) => {
       const files: OutputFile[] = [];
       const walk = (n: OutputFile) => {
@@ -212,7 +218,26 @@ export default function PublishPage({ persona }: PublishPageProps) {
     // 存草稿只对声明 draft 能力的平台（今日头条）生效；其余平台一律真发布
     const draftTargets = asDraft ? targets.filter((t) => t.draft) : [];
     const liveTargets = asDraft ? targets.filter((t) => !t.draft) : targets;
+    const names: string[] = [];
+    const confirmed = new Map<string, string>();
+    if (accounts.some((a) => a.accountVersion)) {
+      setChecking(true);
+      try {
+        for (const t of targets) {
+          const identity = await accountWhoami(t.key, true, persona);
+          if (!identity.loggedIn || !identity.name) throw new Error(t.label + ' 未确认登录账号');
+          if (!identity.accountVersion) throw new Error('账号绑定已变化，请刷新页面');
+          confirmed.set(t.key, identity.accountVersion);
+          names.push(t.label + ' · ' + identity.name);
+        }
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : '核对账号失败，请重新登录');
+        return;
+      } finally { setChecking(false); }
+    }
+    if (!aliveRef.current) return;
     const okToSend = window.confirm(
+      `当前画像　${persona || '通用'}\n${names.join('\n')}\n` +
       `发布前预检已执行，结果已显示在页面中。人设评分只做提醒，不会阻止发布。\n\n` +
       (draftTargets.length
         ? `将【存入草稿箱】：${draftTargets.map((t) => t.label).join('、')}（不公开发布）。\n`
@@ -241,7 +266,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
       }
       setPub((r) => ({ ...r, [t.key]: { status: 'publishing', msg: asDraftThis ? '存草稿中…可能需 1-2 分钟' : '发布中…可能需 1-2 分钟' } }));
       try {
-        const res = await publishNow(t.key, { title, body: effective(t.key), media: selectedMedia, tags, persona, draft: asDraftThis });
+        const res = await publishNow(t.key, { title, body: effective(t.key), media: selectedMedia, tags, persona, accountVersion: confirmed.get(t.key), draft: asDraftThis });
         if (res.async) {
           // 抖音：异步发布，轮询状态；风控触发短信墙时弹输入框（条件触发，没触发就直接跑完）
           await pollAsyncPublish(t.key, t.label);
@@ -297,7 +322,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
     if (code.length < 4) { showToast('验证码应为 4-6 位数字'); return; }
     setPubSmsBusy(true);
     try {
-      await submitPublishSms(pubSms.platform, code);
+      await submitPublishSms(pubSms.platform, code, persona);
       setPubSmsCode('');
       setPubSms((p) => p && ({ ...p, state: 'verifying', message: '正在验证验证码…' }));
     } catch (e) {
