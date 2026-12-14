@@ -16,6 +16,7 @@ from web import app as web
 
 @pytest.fixture
 def legacy(tmp_path, monkeypatch):
+    monkeypatch.setenv('EASEL_OPENCLAW_STATE_DIR', str(tmp_path / 'old'))
     sessions = tmp_path / 'outputs/_sessions'
     sessions.mkdir(parents=True)
     (tmp_path / 'profiles/painting').mkdir(parents=True)
@@ -162,3 +163,71 @@ def test_publisher_rejects_another_account_and_stale_preview(legacy, tmp_path, m
     web._account_changed('wechat-oa')
     with pytest.raises(web.HTTPException, match='变化'):
         web._check_publish_target('wechat-oa', version)
+
+
+@pytest.mark.parametrize('runtime', ['openclaw', 'api', 'codex'])
+def test_handoff_remains_hermes_owned(legacy, tmp_path, monkeypatch, runtime):
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    monkeypatch.setattr(web, '_harness_settings', lambda: {'runtime': runtime})
+    with pytest.raises(web.HTTPException, match='Hermes'):
+        web._shared_backend('first', 'shared_first')
+
+
+def test_legacy_cli_and_unused_chat(legacy, tmp_path):
+    import uuid
+    legacy.create(dict(id='shared_unused', title='t', created=1))
+    (tmp_path / 'outputs/_sessions/first.transport').unlink()
+    directory = tmp_path / 'old/agents/main/sessions'
+    directory.mkdir(parents=True)
+    (directory / f"{uuid.uuid5(uuid.NAMESPACE_DNS, 'web:first')}.jsonl").touch()
+    result = prepare(tmp_path)
+    assert result['empty'] == result['openclaw'] == 1
+    key = 'x' * 120
+    legacy.create(dict(id='shared_' + key, title='t', created=2))
+    (tmp_path / 'outputs/_sessions' / (('web_' + key)[:120] + '.json')).write_text('{"status":"running"}')
+    with pytest.raises(HarnessError):
+        prepare(tmp_path)
+
+
+def test_failed_before_prompt_rebinds_cleanly(legacy, tmp_path):
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    msg = {'role': 'user', 'content': 'text'}
+    legacy.begin('shared_first', 1, 'turn', msg, '', hermes=True)
+    hermes_history.advance(legacy, 'shared_first', 'turn', 'abandoned')
+    data = legacy.finish('shared_first', 'turn', {'role': 'assistant', 'content': 'error'},
+                         context_complete=False)
+    legacy.begin('shared_first', data['revision'], 'next', msg, '', hermes=True)
+    native, context = hermes_history.context(legacy, 'shared_first', 'first', 'painting', 'next')
+    assert not native and context.count('old request') == 1
+    hermes_history.advance(legacy, 'shared_first', 'next', 'fresh')
+
+
+@pytest.mark.parametrize('scope', ['', 'painting'])
+def test_managed_account_cannot_redirect_cookie(legacy, tmp_path, monkeypatch, scope):
+    monkeypatch.setattr(account_scope, 'PROJECT_ROOT', tmp_path)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('HERMES_SESSION_ID', 'isolated')
+    monkeypatch.delenv('EASEL_ACCOUNT_PERSONA', raising=False)
+    account_scope.bind_hermes(tmp_path, 'isolated', scope)
+    target = account_scope.cookie_path(tmp_path)
+    assert target == account_scope.cookie_path(tmp_path, target)
+    assert (target.parent == tmp_path) == (not scope)
+    with pytest.raises(ValueError):
+        account_scope.cookie_path(tmp_path, tmp_path / 'unrelated.json')
+
+
+def test_publish_requires_verified_identity_and_stable_scope(legacy, monkeypatch):
+    monkeypatch.setattr(web, '_WHOAMI_CACHE', {})
+    monkeypatch.setattr(web, '_WHOAMI_TASKS', {})
+    monkeypatch.setattr(web, '_account_logged_in', lambda *args: True)
+    platform = 'xiaohongshu'
+    with pytest.raises(web.HTTPException, match='身份'):
+        web._check_publish_target(platform, web._account_version(platform))
+
+    async def change_during_check(platform, force):
+        web._account_changed(platform)
+        return dict(name='other', loggedIn=True)
+
+    monkeypatch.setattr(web, '_check_account_whoami', change_during_check)
+    with pytest.raises(web.HTTPException, match='核验期间'):
+        asyncio.run(web.api_account_whoami(platform, force=True))

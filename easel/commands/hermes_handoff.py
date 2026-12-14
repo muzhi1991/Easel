@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
+import uuid
 
 from easel import hermes_history
 from easel.conversations import Conversations
@@ -16,6 +17,7 @@ from easel.direct_api import history_path
 from easel.harnesses import store
 from easel.harnesses.base import HarnessError
 from easel.persona import valid_persona_name
+from easel.openclaw_workspace import state_dir
 
 
 def prepare(root: Path, *, apply=False, expected=None):
@@ -50,20 +52,25 @@ def prepare(root: Path, *, apply=False, expected=None):
                     counts['registered'] += 1
                     continue
                 owner = store.binding(sessions, key).get('runtime')
-                last = store.read_json(sessions / ('web_' + key + '.json'))
+                last = store.read_json(sessions / (('web_' + key)[:120] + '.json'))
                 pin = sessions / (key + '.transport')
                 if (owner not in (None, 'openclaw') or history_path(sessions, key).exists()
                         or last.get('runtime') not in (None, 'openclaw')
                         or last.get('status') not in (None, 'done')):
                     raise HarnessError('会话属于其他引擎或执行未完成')
-                regular = (item.get('sessionKey') == key and
-                           (owner == 'openclaw' or (pin.is_file() and
-                            pin.read_text().strip() in ('cli', 'http', 'gateway'))))
-                if not regular and not (item.get('contextPending') and not item.get('sessionKey')
-                                        and not owner and not pin.exists() and not last):
+                legacy = state_dir() / 'agents' / 'main' / 'sessions'
+                cli = any((legacy / f'{uuid.uuid5(uuid.NAMESPACE_DNS, sk)}.jsonl').is_file()
+                          for sk in (key, 'web:' + key))
+                pinned = pin.is_file() and pin.read_text().strip() in ('cli', 'http', 'gateway')
+                if item.get('sessionKey') == key and (owner == 'openclaw' or pinned or cli):
+                    origin = 'openclaw'
+                elif (not item.get('sessionKey') and not owner and not pin.exists() and not last
+                      and not cli and (item.get('contextPending') or not item['messages'])):
+                    origin = 'transfer' if item.get('contextPending') else 'empty'
+                else:
                     raise HarnessError('会话缺少可验证的原引擎归属，已取消整批接管')
-                hermes_history.register(db, item, 'openclaw' if regular else 'transfer')
-                counts['openclaw' if regular else 'transfer'] += 1
+                hermes_history.register(db, item, origin)
+                counts[origin] += 1
                 counts['messages'] += len(item['messages'])
             stamp = digest.hexdigest()
             if apply and expected != stamp:

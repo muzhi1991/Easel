@@ -21,7 +21,8 @@ class CodexImageAdapter:
         ],
     }
 
-    def __init__(self, agent_runtime=""):
+    def __init__(self, agent_runtime="", proxy_env=None):
+        self.proxy_env = proxy_env or {}
         self.hermes = agent_runtime == "hermes"
 
     def _hermes(self, payload, timeout):
@@ -34,6 +35,10 @@ class CodexImageAdapter:
             raise MediaError("缺少 Hermes 运行环境或 easel profile")
         env = {k: v for k, v in os.environ.items() if k.upper() in
                ("HOME", "PATH", "LANG", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")}
+        if self.proxy_env:
+            env = {k: v for k, v in env.items() if not k.upper().endswith("_PROXY")}
+            env.update({k: v for k, v in self.proxy_env.items()
+                        if k.upper() in ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY")})
         worker = Path(__file__).with_name("hermes_image_worker.py")
         proc = subprocess.run([str(python), "-I", str(worker)],
                               env={**env, "HERMES_HOME": str(home)}, timeout=timeout,
@@ -135,7 +140,16 @@ class CodexImageAdapter:
                 moves.append((encoded, path))
             for encoded, path in moves:
                 os.replace(encoded, path)
+        def matches_size(actual):
+            if request.size == "auto":
+                return True
+            if ":" in request.size:
+                w, h = map(int, actual.split("x"))
+                x, y = map(int, request.size.split(":"))
+                return w * y == h * x
+            return actual == request.size.lower()
+
         return {"provider": provider["id"], "model": model, "outputs": [str(path) for _, path in moves],
                 "actualSizes": dimensions, "requestedSize": request.size,
                 "ignoredOverrides": result.get("ignoredOverrides", []) + (
-                    ["size"] if request.size != "auto" and any(s != request.size for s in dimensions) else [])}
+                    ["size"] if any(not matches_size(s) for s in dimensions) else [])}

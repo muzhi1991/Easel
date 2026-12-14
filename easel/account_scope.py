@@ -51,7 +51,8 @@ def bind_hermes(root, native, selected):
 
 def managed():
     return ('HERMES_SESSION_ID' in os.environ or os.environ.get('EASEL_MANAGED_ACCOUNT') == '1'
-            or os.environ.get('EASEL_AGENT_RUNTIME') == 'hermes')
+            or os.environ.get('EASEL_AGENT_RUNTIME') == 'hermes'
+            or Path(os.environ.get('HERMES_HOME', '')).parts[-2:] == ('profiles', 'easel'))
 
 
 def _hermes_persona(native):
@@ -108,8 +109,16 @@ def cache_key(platform: str) -> str:
     return f'{key()}:{platform}' if key() else platform
 
 
-def cookie_path(root: Path) -> Path:
-    return browser_base() / 'cookies.json' if key() else root / 'cookies.json'
+def cookie_path(root: Path, explicit=None) -> Path:
+    selected = persona()
+    target = browser_base() / 'cookies.json' if selected else root / 'cookies.json'
+    if explicit:
+        requested = Path(explicit).expanduser()
+        if managed() and requested.resolve() != target.resolve():
+            raise ValueError('账号路径与当前画像不一致，已停止操作')
+        if not selected and not managed():
+            return requested
+    return target
 
 
 def wechat_config(legacy: Path) -> Path:

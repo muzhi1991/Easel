@@ -436,4 +436,5 @@ def test_hermes_keeps_easel_operational_policy_but_not_provider_credentials():
             'EASEL_MAX_SKILLS_IN_PROMPT':'200','EASEL_MAX_SKILLS_PROMPT_CHARS':'80000'}
     env=HermesAdapter._profile_env({**policy,'OPENAI_API_KEY':'synthetic-provider-key',
                                   'EASEL_LLM_API_KEY':'synthetic-gateway-key'})
-    assert env==policy
+    assert 'EASEL_ACCOUNT_PERSONA' not in env
+    assert env == {k: v for k, v in policy.items() if k != 'EASEL_ACCOUNT_PERSONA'}

@@ -3,8 +3,21 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
+
+
+def resolve_size(value):
+    if value == "auto":
+        return "square", None
+    matched = re.fullmatch(r"([1-9][0-9]{0,4})([x:])([1-9][0-9]{0,4})", str(value).lower())
+    if not matched:
+        raise ValueError("生图尺寸应为 auto、宽x高或宽:高")
+    width, separator, height = matched.groups()
+    w, h = int(width), int(height)
+    aspect = "landscape" if w > h else "portrait" if h > w else "square"
+    return aspect, f"{w}x{h}" if separator == "x" else None
 
 
 def main():
@@ -24,14 +37,13 @@ def main():
     if quality not in ("low", "medium", "high"):
         return {"ok": False, "detail": "不支持的生图质量"}
     os.environ["OPENAI_IMAGE_MODEL"] = f"gpt-image-2-{quality}"
-    size = data["size"]
-    if size == "auto":
-        aspect = "square"
-    else:
-        w, h = map(int, size.lower().split("x"))
-        aspect = "landscape" if w > h else "portrait" if h > w else "square"
-    # The plugin maps three semantic ratios to pixel sizes. This process serves one request only.
-    OPENAI_SIZES[aspect] = size
+    try:
+        aspect, pixels = resolve_size(data["size"])
+    except ValueError as exc:
+        return {"ok": False, "detail": str(exc)}
+    # Keep the provider's native dimensions for automatic and ratio requests.
+    if pixels:
+        OPENAI_SIZES[aspect] = pixels
     files = []
     for i in range(data["count"]):
         result = provider.generate(data["prompt"], aspect, image_url=data.get("reference"))

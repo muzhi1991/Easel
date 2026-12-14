@@ -52,7 +52,10 @@ def begin(db, data, turn, retry):
 
 def finish(db, identifier, turn, complete):
     # Same commit as the visible answer. A crash after sending must not auto-replay tools.
-    db.execute("""UPDATE hermes_sessions SET phase=CASE
+    db.execute("""UPDATE hermes_sessions SET
+                  native=CASE WHEN phase='bound' THEN NULL ELSE native END,
+                  phase=CASE
+                    WHEN phase='bound' THEN 'pending'
                     WHEN phase='submitted' THEN ?
                     ELSE phase END
                   WHERE conversation=? AND turn=?""",

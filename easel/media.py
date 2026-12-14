@@ -20,7 +20,11 @@ def runtime():
     from easel.harnesses.store import settings
     root = Path(__file__).resolve().parents[1]
     runtime_id = settings(root / 'outputs', read_settings(root / '.env'))['runtime']
-    return MediaRuntime(agent_runtime=runtime_id)
+    from easel.runtime_env import proxy_environment
+    env = proxy_environment(dict(os.environ), "127.0.0.1,localhost", env_file=root / '.env')
+    proxies = {k: v for k, v in env.items() if k.lower() in
+               ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
+    return MediaRuntime(agent_runtime=runtime_id, proxy_env=proxies)
 
 
 def transcribe(source: Path, *, language: str = "auto", provider: str | None = None,

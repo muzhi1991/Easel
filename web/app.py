@@ -1104,9 +1104,10 @@ def _chat_backend(session_id: str | None) -> str:
     if not session_id:
         return selected
     try:
-        if selected == 'hermes' and (SESSIONS_DIR / 'conversations.sqlite').is_file():
+        if (SESSIONS_DIR / 'conversations.sqlite').is_file():
             with _conversations().transaction() as db:
-                hermes_history.lookup(db, session_id, None)
+                if db.execute('SELECT 1 FROM hermes_sessions WHERE session=?', (session_id,)).fetchone():
+                    raise HarnessError('此会话属于 Hermes，请从原服务端对话使用 Hermes 续聊')
         record = harness_store.binding(SESSIONS_DIR, session_id)
     except HarnessError as error:
         raise HTTPException(409, str(error)) from error
@@ -1223,7 +1224,7 @@ def run_agent_sync(msg: str, timeout: int = TIMEOUT_DIRECT, session_id: str | No
     if _direct_api_enabled() and runtime in (None, "api"):
         raise HTTPException(409, "API 直连模式支持聊天；此操作需要具备文件和技能执行工具的 Agent 运行时")
     msg = _publishing_message(msg)
-    sk = session_id or f'web-{int(time.time() * 1000)}'
+    sk = session_id or f'web-{uuid.uuid4().hex}'
     _bind_account_scope(sk, account_scope.persona())
     runtime = runtime or _chat_backend(session_id)
     if runtime not in ("api", "openclaw"):
@@ -6617,11 +6618,14 @@ async def api_profile_build(req: ProfileBuildRequest):
     _write_profile_status(name, 'running', 'AI 正在分析并增强画像…')
 
     def _enhance() -> None:
+        token = account_scope.current_persona.set(name)
         try:
             log = run_agent_sync(msg, TIMEOUT_PRODUCE)
             _write_profile_status(name, 'done', log)
         except Exception as e:  # noqa: BLE001
             _write_profile_status(name, 'failed', f'AI 增强失败（基线画像已可用）：{e}')
+        finally:
+            account_scope.current_persona.reset(token)
 
     threading.Thread(target=_enhance, daemon=True).start()
     # 基线已写、画像立即可用；增强在后台，前端轮询状态

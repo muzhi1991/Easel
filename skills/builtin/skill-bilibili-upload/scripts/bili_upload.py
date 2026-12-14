@@ -85,7 +85,7 @@ def resolve_tid(partition: str | None, tid: int | None) -> int:
 
 def build_cmd(a) -> list[str]:
     """构造 biliup upload 命令（纯函数，供测试）。全局选项在子命令前。"""
-    cookie = (str(account_scope.cookie_path(Path.cwd())) if account_scope.key() else a.cookie or "cookies.json")
+    cookie = str(account_scope.cookie_path(account_scope.PROJECT_ROOT if account_scope.managed() else Path.cwd(), a.cookie))
     cmd = ["biliup", "-u", cookie]
     if getattr(a, "proxy", None):
         cmd += ["-p", a.proxy]
@@ -124,7 +124,7 @@ def cmd_check(_a) -> int:
 def cmd_login(a) -> int:
     if not _has_biliup():
         _die("未安装 biliup（pip install biliup）", 3)
-    cookie = (str(account_scope.cookie_path(Path.cwd())) if account_scope.key() else a.cookie or "cookies.json")
+    cookie = str(account_scope.cookie_path(account_scope.PROJECT_ROOT if account_scope.managed() else Path.cwd(), a.cookie))
     print(f"启动 B站扫码登录，cookie 将保存到 {cookie} ...", file=sys.stderr)
     print("（需终端可显示二维码 + 手机 B站 App 扫码 + 外网）", file=sys.stderr)
     Path(cookie).parent.mkdir(parents=True, exist_ok=True)
@@ -155,7 +155,7 @@ def cmd_upload(a) -> int:
         return 0
     if not _has_biliup():
         _die("未安装 biliup", 3)
-    cookie = (str(account_scope.cookie_path(Path.cwd())) if account_scope.key() else a.cookie or "cookies.json")
+    cookie = str(account_scope.cookie_path(account_scope.PROJECT_ROOT if account_scope.managed() else Path.cwd(), a.cookie))
     if not Path(cookie).is_file():
         _die(f"cookie 不存在：{cookie}，请先 `login`。")
     content_guard.guard_or_die(
