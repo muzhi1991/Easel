@@ -19,6 +19,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import content_guard  # noqa: E402  出站内容安全闸门
 
@@ -150,7 +153,7 @@ def _shot(page, name: str) -> None:
     if not _debug_on():
         return
     try:
-        out = PROJECT_ROOT / "outputs" / "_login" / f"comment-{name}.png"
+        out = data_root(PROJECT_ROOT) / "outputs" / "_login" / f"comment-{name}.png"
         out.parent.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=str(out))
     except Exception:
@@ -567,7 +570,7 @@ def cmd_notes(a) -> int:
             _shot(page, "notes")
             if _debug_on():
                 try:
-                    (PROJECT_ROOT / "outputs" / "_login" / "comment-notes-dom.html").write_text(
+                    (data_root(PROJECT_ROOT) / "outputs" / "_login" / "comment-notes-dom.html").write_text(
                         page.content(), encoding="utf-8")
                 except Exception:
                     pass

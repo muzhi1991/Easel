@@ -6,6 +6,8 @@ import re
 import shutil
 from pathlib import Path
 
+from easel.instance import data_root
+
 from .base import HarnessError
 
 
@@ -68,7 +70,7 @@ def base_command(name: str) -> list[str]:
 
 def acp_command(cwd: Path) -> tuple[str, ...]:
     from .store import read_json
-    config = read_json(cwd / "outputs" / "_harness" / "acp.json")
+    config = read_json(data_root(cwd) / "outputs" / "_harness" / "acp.json")
     command = config.get("command")
     if not isinstance(command, list) or not command or len(command) > 32:
         raise HarnessError("通用 ACP 尚未配置，请在 outputs/_harness/acp.json 设置 command 参数数组")

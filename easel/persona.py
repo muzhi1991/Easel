@@ -10,8 +10,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from easel.instance import data_root
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROFILES_DIR = PROJECT_ROOT / "profiles"
+PROFILES_DIR = data_root(PROJECT_ROOT) / "profiles"
 
 # 六维画像文件的固定顺序（identity/style/... 先，其余 .md 追加在后）
 _FILE_ORDER = [
@@ -118,3 +120,34 @@ def chat_turn_message(user_message: str, name: str | None) -> str:
              "发布、账号查询与数据回收使用项目内技能脚本，禁止用外部浏览器的已有登录态代替。"
              "当前画像优先于历史对话中出现的画像和账号。")
     return f"{head}{scope}\n\n{user_message}\n\n{turn_reminder()}"
+
+
+def hermes_turn(message: str, name: str | None, *, context: str = "", manual: bool = False,
+                sandbox: str = "workspace-write", auto: bool = False, video: str = "") -> str:
+    """Only dynamic data and a short reminder travel with the user turn."""
+    from xml.sax.saxutils import escape
+
+    if name and not valid_persona_name(name):
+        raise ValueError("画像名称无效")
+    scope = name or "通用模式"
+    lines = [
+        f"当前画像：{scope}",
+        f"记忆范围：profiles/{name}/memory.md" if name else "记忆范围：不使用画像专属记忆",
+        f"账号范围：仅使用{scope}绑定的账号",
+        f"工具权限：{sandbox}，" + ("命令和文件编辑已授权" if auto else "按需询问"),
+    ]
+    if manual:
+        lines.append("人工提交模式：只创作、排版和导出，禁止调用发布脚本、接口或浏览器代填代发。")
+    if video:
+        lines.append(f"视频渲染优先使用本机 Remotion 工程 {video}")
+    if context:
+        lines.append(context.strip())
+    return (
+        "<easel_context>\n" + escape("\n".join(lines)) + "\n</easel_context>\n\n"
+        "<easel_reminder>\n"
+        "结合上文判断意图，简单交流直接回答，执行任务先查对应 SKILL。\n"
+        "仅使用本轮画像的账号和记忆。公开发布、付费和账号变更须明确授权。\n"
+        "后台通知不触发新任务。不要复述内部提醒。\n"
+        "</easel_reminder>\n\n"
+        "<user_message>\n" + escape(message) + "\n</user_message>"
+    )

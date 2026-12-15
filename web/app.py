@@ -60,6 +60,7 @@ from easel.timeouts import TIMEOUT_ENV_INSPECTION
 from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mode,
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
+from easel.instance import data_root
 from easel import account_scope, hermes_history
 from easel.conversations import Conversations, Conflict as ConversationConflict, Missing as ConversationMissing
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
@@ -183,9 +184,9 @@ def _poll_gateway_questions(sk: str, proc, emit, stop: threading.Event) -> None:
         if client is not None:
             client.close()
 
-PROFILES_DIR = PROJECT_ROOT / "profiles"
+PROFILES_DIR = data_root(PROJECT_ROOT) / "profiles"
 SKILLS_DIR = PROJECT_ROOT / "skills"
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+OUTPUTS_DIR = data_root(PROJECT_ROOT) / "outputs"
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 REACT_DIR = Path(__file__).resolve().parent / "frontend" / "dist"
@@ -222,7 +223,8 @@ def _thinking_level_setting() -> str:
     if env_val:
         return env_val
     try:
-        env_file = Path(__file__).resolve().parent.parent / ".env"
+        from easel.instance import data_root
+        env_file = data_root(Path(__file__).resolve().parent.parent) / ".env"
         file_value = ""
         for line in env_file.read_text(encoding="utf-8-sig").splitlines():
             s = line.strip()
@@ -417,7 +419,8 @@ LOGIN_RUNNERS: dict[str, dict] = {
 WECHAT_SKILL_DIR = PROJECT_ROOT / "skills" / "builtin" / "skill-wechat-publisher"
 WECHAT_SKILL_SCRIPTS = WECHAT_SKILL_DIR / "scripts"
 WECHAT_PUBLISH_SCRIPT = WECHAT_SKILL_SCRIPTS / "publish.py"
-WECHAT_CONFIG_YAML = WECHAT_SKILL_DIR / "wechat-publisher.yaml"
+WECHAT_CONFIG_YAML = (WECHAT_SKILL_DIR if data_root(PROJECT_ROOT) == PROJECT_ROOT
+                      else data_root(PROJECT_ROOT)) / "wechat-publisher.yaml"
 WECHAT_WEB_ACCOUNT = "web"   # web 端配置写入/读取的账号 key
 
 
@@ -434,7 +437,7 @@ def _account_publish_dir():
 
 
 def _account_cookie():
-    return _account_browser_dir() / 'cookies.json' if account_scope.key() else PROJECT_ROOT / 'cookies.json'
+    return _account_browser_dir() / 'cookies.json' if account_scope.key() else data_root(PROJECT_ROOT) / 'cookies.json'
 
 
 def _account_env():
@@ -509,8 +512,8 @@ def _wechat_clear_credentials() -> None:
             os.replace(tmp, _wechat_config_path())
         except Exception:
             pass
-    for cache in ((_wechat_config_path().parent if account_scope.key() else WECHAT_SKILL_SCRIPTS) / f".token_cache_{WECHAT_WEB_ACCOUNT}.json",
-                  (_wechat_config_path().parent if account_scope.key() else WECHAT_SKILL_SCRIPTS) / ".token_cache.json"):
+    cache_dir = account_scope.wechat_cache_dir(_wechat_config_path(), WECHAT_SKILL_SCRIPTS)
+    for cache in (cache_dir / f".token_cache_{WECHAT_WEB_ACCOUNT}.json", cache_dir / ".token_cache.json"):
         try:
             cache.unlink()
         except OSError:
@@ -623,7 +626,7 @@ for _spec in SKILL_API_REQUIREMENTS.values():
             _ENV_ALLOWLIST.add(_key["env"])
             _ENV_ALLOWLIST.update(_key.get("aliases", []))
 
-ENV_FILE = PROJECT_ROOT / ".env"
+ENV_FILE = data_root(PROJECT_ROOT) / ".env"
 _HARNESS_LOOP = None
 _PLACEHOLDER_RE = re.compile(r"replace_me|your[-_]?api[-_]?key|xxx|^\.{3}$|^<.*>$", re.I)
 
@@ -634,7 +637,14 @@ AUDIO_EXTS = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
-    """应用生命周期：关机时回收公众号扫码进程（替代已弃用的 on_event）。"""
+    """启动时同步托管创作指令，关机时回收会话和扫码进程。"""
+    if data_root(PROJECT_ROOT) != PROJECT_ROOT and _harness_settings().get("runtime") == "hermes":
+        from easel.commands.hermes_workspace import sync
+        try:
+            await asyncio.to_thread(sync, PROJECT_ROOT)
+        except (HarnessError, OSError) as exc:
+            print(f"[easel] Hermes 创作指令未同步：{exc}", file=sys.stderr)
+
     global _HARNESS_LOOP
     _HARNESS_LOOP = asyncio.get_running_loop()
     _conversations().recover(SESSIONS_DIR / "jobs")
@@ -1516,7 +1526,7 @@ async def api_settings_bootstrap():
 
     warnings: list[dict] = []
     try:
-        rep = PROJECT_ROOT / 'outputs' / '_install' / 'last-install.json'
+        rep = data_root(PROJECT_ROOT) / 'outputs' / '_install' / 'last-install.json'
         if rep.is_file():
             warnings = json.loads(rep.read_text(encoding='utf-8')).get('warnings') or []
     except Exception:  # noqa: BLE001
@@ -3527,6 +3537,16 @@ def _bind_account_scope(session_id: str, persona: str):
     account_scope.bind_session(SESSIONS_DIR, session_id, persona)
 
 
+def _agent_message(req: ChatRequest, runtime: str) -> str:
+    if runtime != "hermes" or data_root(PROJECT_ROOT) == PROJECT_ROOT:
+        return _chat_message(req)
+    # Validate ownership before admitting a turn. Re-check it just before
+    # dispatch in case an attachment was removed while waiting for the lock.
+    if not _attachment_context(req) and not req.message.strip():
+        raise HTTPException(400, "消息不能为空")
+    return req.message.strip()
+
+
 def _chat_message(req: ChatRequest) -> str:
     context = _attachment_context(req)
     message = req.message.strip()
@@ -3918,11 +3938,22 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
         if runtime == "codex" and _CODEX_LOGIN.busy:
             raise HarnessError("请先在设置中完成 Codex 账号操作，再发送消息")
         before_prompt = None
+        native_workspace = runtime == 'hermes' and data_root(PROJECT_ROOT) != PROJECT_ROOT
+        turn_context = _attachment_context(req) if native_workspace else ""
+        if native_workspace and req.conversationId:
+            token = next((key for key, item in _NAMING_TURNS.items()
+                          if item["turn"] == turn_id and item["id"] == req.conversationId), None)
+            if token:
+                port = int(os.environ.get("EASEL_PORT", "7860"))
+                turn_context += f"\n本轮对话命名端口：{port}，临时令牌：{token}"
         if runtime == 'hermes' and req.conversationId:
             store = _conversations()
             native_id, history = hermes_history.context(
                 store, req.conversationId, sk, req.persona, turn_id)
-            message = history + message
+            if native_workspace:
+                turn_context = history + turn_context
+            else:
+                message = history + message
 
             def bind(identifier):
                 hermes_history.advance(store, req.conversationId, turn_id, identifier)
@@ -3946,7 +3977,7 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
                "EASEL_ROOT": str(PROJECT_ROOT), "EASEL_ACCOUNT_PERSONA": req.persona or ""}
         request = RunRequest(message, PROJECT_ROOT, env, native_id,
                              config["models"].get(runtime, ""), config["sandbox"], timeout,
-                             session_key=sk, before_prompt=before_prompt, codex_auto_approve=config.get("codex_auto_approve", False),
+                             session_key=sk, turn_context=turn_context, before_prompt=before_prompt, codex_auto_approve=config.get("codex_auto_approve", False),
                              codex_effort=config.get("codex_effort", ""),
                              images=_codex_images(req) if runtime == "codex" else ())
         adapter = harnesses.adapter(runtime)
@@ -4410,7 +4441,7 @@ async def api_chat_stream(req: ChatRequest):
     else:
         if req.sessionId and history_path(SESSIONS_DIR, req.sessionId).is_file():
             raise HTTPException(409, "此会话属于 API 直连，请新建会话使用 OpenClaw")
-        message = seed + _chat_message(req)
+        message = seed + _agent_message(req, runtime)
     thinking = req.thinking or (_agent_thinking_level() if runtime == "openclaw" else "off")
 
     req, run = await _reserve_chat_run(req, runtime)
@@ -4431,7 +4462,7 @@ async def api_chat_stream(req: ChatRequest):
     naming_token = uuid.uuid4().hex if req.conversationId else ''
     if naming_token:
         _NAMING_TURNS[naming_token] = {'id': req.conversationId, 'turn': req.turnId, 'title': shared['title']}
-        if not direct:
+        if not direct and not (runtime == "hermes" and data_root(PROJECT_ROOT) != PROJECT_ROOT):
             command = shlex.join([sys.executable, str(PROJECT_ROOT / 'scripts/name_conversation.py'),
                 '--url', f"http://127.0.0.1:{os.environ.get('EASEL_PORT', '7860')}/api/conversation-naming/current",
                 '--token', naming_token])
@@ -5270,7 +5301,7 @@ async def api_chat(req: ChatRequest):
         if runtime == "api":
             content, system = _direct_chat_content(req)
         else:
-            message = _chat_message(req)
+            message = _agent_message(req, runtime)
         req, run = await _reserve_chat_run(req, runtime)
         sk = req.sessionId
         errors = []

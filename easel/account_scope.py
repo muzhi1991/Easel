@@ -10,6 +10,7 @@ import os
 import uuid
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.persona import valid_persona_name, PROJECT_ROOT
 from easel.harnesses.store import write_json
 
@@ -18,12 +19,12 @@ current_persona: ContextVar[str | None] = ContextVar('account_persona', default=
 
 def _hermes_file(root, native):
     digest = hashlib.sha256(native.encode()).hexdigest()
-    return root / 'outputs' / '_sessions' / 'account-scopes' / 'hermes' / (digest + '.json')
+    return data_root(root) / 'outputs' / '_sessions' / 'account-scopes' / 'hermes' / (digest + '.json')
 
 
 def _revision_file(root, selected):
     digest = hashlib.sha256(selected.encode()).hexdigest()
-    return root / 'outputs' / '_sessions' / 'account-scopes' / ('revision-' + digest + '.json')
+    return data_root(root) / 'outputs' / '_sessions' / 'account-scopes' / ('revision-' + digest + '.json')
 
 
 def revision(root, selected):
@@ -111,7 +112,7 @@ def cache_key(platform: str) -> str:
 
 def cookie_path(root: Path, explicit=None) -> Path:
     selected = persona()
-    target = browser_base() / 'cookies.json' if selected else root / 'cookies.json'
+    target = browser_base() / 'cookies.json' if selected else data_root(root) / 'cookies.json'
     if explicit:
         requested = Path(explicit).expanduser()
         if managed() and requested.resolve() != target.resolve():
@@ -122,7 +123,14 @@ def cookie_path(root: Path, explicit=None) -> Path:
 
 
 def wechat_config(legacy: Path) -> Path:
-    return browser_base() / 'wechat-publisher.yaml' if key() else legacy
+    if key():
+        return browser_base() / 'wechat-publisher.yaml'
+    ws = data_root(PROJECT_ROOT)
+    return ws / 'wechat-publisher.yaml' if ws != PROJECT_ROOT else legacy
+
+
+def wechat_cache_dir(config: Path, scripts: Path) -> Path:
+    return config.parent if key() or data_root(PROJECT_ROOT) != PROJECT_ROOT else scripts
 
 
 def bind_session(sessions: Path, session_id: str, selected_persona: str) -> None:

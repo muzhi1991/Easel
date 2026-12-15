@@ -6,6 +6,8 @@ import subprocess
 import os
 from pathlib import Path
 
+from easel.instance import data_root
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 GATEWAY_SCRIPT = PROJECT_ROOT / "scripts" / ("gateway.ps1" if os.name == "nt" else "gateway.sh")
 
@@ -13,7 +15,7 @@ GATEWAY_SCRIPT = PROJECT_ROOT / "scripts" / ("gateway.ps1" if os.name == "nt" el
 def cmd_gateway(args) -> int:
     from easel import harnesses
     from easel.direct_api import read_settings
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", read_settings())["runtime"]
+    runtime = harnesses.settings(data_root(PROJECT_ROOT) / "outputs", read_settings())["runtime"]
     if runtime == "api":
         print("仅聊天模式直接请求模型 API，无需 Agent 或 OpenClaw gateway；用 easel ping 检查连通性")
         return 0

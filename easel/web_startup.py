@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+
+from easel.instance import data_root
 import signal
 import subprocess
 import sys
@@ -19,7 +21,7 @@ GATEWAY_CHECK_INTERVAL = TIMEOUT_GATEWAY_CHECK
 
 
 def _uses_gateway(root: Path) -> bool:
-    return settings(root / 'outputs', read_settings(root / '.env'))['runtime'] == 'openclaw'
+    return settings(data_root(root) / 'outputs', read_settings(data_root(root) / '.env'))['runtime'] == 'openclaw'
 
 
 def _check_gateway() -> None:

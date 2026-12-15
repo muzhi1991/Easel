@@ -19,7 +19,7 @@ Fork 的 GitHub 默认分支可以继续是 `main`；运行目录检出 `dev` �
 
 ## 日常开发
 
-在当前仓库根目录 `/Users/muzhi1991/workspace/Easel` 切换分支，默认不创建额外的 Git worktree。各分支共用本机的 `.venv`、前端依赖和实例配置。
+在当前仓库根目录 `/Users/muzhi1991/workspace/Easel` 切换分支，默认不创建额外的 Git worktree。各分支共用本机的 `.venv`、前端依赖和实例配置。已迁移的实例按[工作空间说明](hermes-workspace.md)从独立业务目录读取画像、成品和会话。程序与脚本仍来自当前代码目录。
 
 切换前检查工作区。保留已有修改和未跟踪文件，只暂存本次需要的内容。若切换会覆盖已有文件，先处理冲突，避免强制切换、重置或清空工作区。这个目录也供服务读取源码、技能和前端产物。运行中有任务时，把可能影响任务的改动、构建和重启留到空闲时进行。
 
@@ -119,7 +119,7 @@ gh workflow run dev-ci.yml --repo muzhi1991/Easel --ref dev
 
 ## 统一 Web 启动入口
 
-macOS 本机统一使用 `bash start-web-lan.sh`，同时允许局域网访问和可选的反向代理域名访问。域名放在本机未跟踪的 `.env` 中：
+macOS 本机统一使用 `bash start-web-lan.sh`，同时允许局域网访问和可选的反向代理域名访问。域名放在本机未跟踪的 `.env` 中，已迁移实例通过链接读取工作空间的配置。
 
 ```dotenv
 EASEL_PUBLIC_URL=https://your-domain.example:8443

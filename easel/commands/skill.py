@@ -19,6 +19,7 @@ import sys
 import time
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.openclaw_cmd import openclaw_base_cmd
 from easel import account_scope
 from easel.persona import persona_prefix, profile_exists
@@ -27,7 +28,7 @@ from easel.direct_api import read_settings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SKILLS_DIR = PROJECT_ROOT / "skills" / "builtin"
-PROFILES_DIR = PROJECT_ROOT / "profiles"
+PROFILES_DIR = data_root(PROJECT_ROOT) / "profiles"
 OPENCLAW_PROFILE = "easel"
 
 
@@ -93,7 +94,7 @@ def _proxy_env() -> dict[str, str]:
 
     env = proxy_environment(dict(os.environ),
                             "localhost,127.0.0.1,*.xiaohongshu.com,*.devops.xiaohongshu.com,10.*",
-                            env_file=PROJECT_ROOT / ".env")
+                            env_file=data_root(PROJECT_ROOT) / ".env")
     env.setdefault("EASEL_ROOT", str(PROJECT_ROOT))
     return account_scope.environment(env)
 
@@ -101,7 +102,7 @@ def _proxy_env() -> dict[str, str]:
 def _run_via_openclaw(message: str, timeout: int = 300) -> int:
     """统一通过 OpenClaw agent 执行。"""
     session_key = f"skill-{int(time.time() * 1000)}"
-    account_scope.bind_session(PROJECT_ROOT / "outputs" / "_sessions", session_key, account_scope.persona())
+    account_scope.bind_session(data_root(PROJECT_ROOT) / "outputs" / "_sessions", session_key, account_scope.persona())
 
     cmd = openclaw_base_cmd() + [
         "--profile", OPENCLAW_PROFILE,
@@ -149,7 +150,7 @@ def cmd_skill(args) -> int:
     from easel.harnesses.base import HarnessError
     import asyncio
     settings = read_settings()
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(data_root(PROJECT_ROOT) / "outputs", settings)["runtime"]
     if runtime == "api":
         print("[easel] API 直连支持聊天；SKILL 执行需要具备本机工具的 Agent 运行时")
         return 1

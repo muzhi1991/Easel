@@ -47,7 +47,8 @@ async def connection(request: RunRequest, command: list[str], notify, respond, *
     key = (acp, request.session_key)
     signature = hashlib.sha256(json.dumps([
         str(request.cwd.resolve()), sorted(request.env.items()), command,
-        request.model, request.sandbox, request.codex_effort, harness_instructions(request),
+        request.model, request.sandbox, request.codex_effort, str(request.session_cwd),
+        request.instruction_revision or harness_instructions(request),
     ], ensure_ascii=True).encode("utf-8")).hexdigest()
     entry = pool.get(key)
     previous = None
@@ -139,7 +140,7 @@ class RPC:
                "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
         try:
             self.process = await asyncio.create_subprocess_exec(
-                *self.command, cwd=str(self.request.cwd), env=env,
+                *self.command, cwd=str(self.request.session_cwd), env=env,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, limit=MAX_MESSAGE_BYTES,
                 start_new_session=os.name != "nt")

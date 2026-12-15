@@ -12,6 +12,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.gateway_endpoint import healthz_url, port_source, resolve_gateway_port
 from easel.openclaw_cmd import openclaw_base_cmd
 from easel.direct_api import DirectAPIError, api_config, read_settings
@@ -174,7 +175,7 @@ def _env_key_valid() -> bool:
     if cli_ok:
         return True
 
-    settings = read_settings(PROJECT_ROOT / ".env")
+    settings = read_settings(data_root(PROJECT_ROOT) / ".env")
     if any(settings.get(name, "").strip() for name in (
             "EASEL_DIRECT_API_BASE_URL", "EASEL_DIRECT_API_MODEL", "EASEL_DIRECT_API_KEY")):
         try:
@@ -182,7 +183,7 @@ def _env_key_valid() -> bool:
             return True
         except DirectAPIError:
             return False
-    env_file = PROJECT_ROOT / ".env"
+    env_file = data_root(PROJECT_ROOT) / ".env"
     if not env_file.is_file():
         return False
 
@@ -580,9 +581,9 @@ def _context_budget_policy() -> list[str]:
 def cmd_doctor(_args) -> int:
     print("Easel — 环境检查\n")
     all_ok = True
-    settings = read_settings(PROJECT_ROOT / ".env")
+    settings = read_settings(data_root(PROJECT_ROOT) / ".env")
     from easel import harnesses
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(data_root(PROJECT_ROOT) / "outputs", settings)["runtime"]
     alternate = runtime not in ("api", "openclaw")
     direct = runtime == "api"
     print("  对话模式：" + (runtime if alternate else (

@@ -5,7 +5,7 @@
 ## 核心执行规则
 
 1. **先判断要求，再路由 SKILL**：问候、概念解释或询问技能用途时直接回答，不自动启动制作、账号登录、发布或素材扫描。用户明确要求执行任务时，再结合当前平台、账号、画像、主题和上一产物找精确匹配的 SKILL，按其流程和边界执行；无精确匹配时复用最接近的 SKILL。
-2. **先到项目根**：每次准备运行本项目的第一个脚本时，必须先 `cd` 到运行时说明中的“项目根绝对路径”，确认 `.env` 和 `skills/shared/scripts/` 存在，再使用 `skills/...` 根相对路径及该项目 `.venv` 中的 Python。
+2. **确认运行路径**：遵循运行时说明中的代码与数据路径。独立工作空间下保持工作目录不变，用程序目录的 Python 及脚本绝对路径；其他布局先切换到项目根再使用相对路径。
 3. **不在 workspace 跑项目副本**：禁止从引擎的 workspace、workspace 的 `shared/` 副本或某个 SKILL 目录运行项目脚本。
 4. **查现有信息再提问**：先查登录态、画像、历史产物和本地配置；只有关键输入确实无法推断时才问用户。
 5. **付费操作先确认**：生图、生视频、音乐等按量计费操作先给范围、计划和可得的费用预估，等用户确认后再发请求。
@@ -20,17 +20,17 @@
 - 内置技能源在项目根 `skills/builtin/`，共享资源在 `skills/shared/`，身份与人格源在 `agents/workspace/`；不得使用重命名前的旧目录。
 - 执行命令中的 `skills/...` 一律相对项目根；先读对应 SKILL，再把其 `scripts/...` 转成项目根 `skills/builtin/<技能目录>/scripts/...`，不能在项目根直接运行 `scripts/<技能脚本>`。
 - SKILL 内的 `scripts/`、`references/`、`assets/` 是该技能目录的资源；Markdown 链接和显式 `../` 路径相对当前文档文件所在目录，深层 references 文档不能照抄 SKILL.md 的路径层级。
-- 用户画像实际存于项目根 `profiles/`；仅当引擎工作区中存在 `easel-profiles/` 链接时才能使用该别名，不在项目根猜测或创建同名副本。
+- 用户画像实际存于运行时指定的 `profiles/`；仅当引擎工作区中存在 `easel-profiles/` 链接时才能使用该别名，不在项目根猜测或创建同名副本。
 - 安装位置、Python 路径和工作区目标以运行时注入的绝对路径为准；示例中的 `<ROOT>`、`<SKILL_ROOT>` 必须替换，包含空格的路径须加引号。
 
 ## 配置检查
 
-项目媒体工具的模型、Key、Base URL 以项目根 `.env` 和项目根 `skills/shared/scripts/` 的脱敏检查结果为准；对话模型与认证由当前执行引擎的配置管理，不能因项目 `.env` 缺少对话 Key 就认定 Codex、OpenCode 或其它引擎未配置：
+项目媒体工具的模型、Key、Base URL 以运行时指定的 `.env` 和项目根 `skills/shared/scripts/` 的脱敏检查结果为准；对话模型与认证由当前执行引擎的配置管理，不能因项目 `.env` 缺少对话 Key 就认定 Codex、OpenCode 或其它引擎未配置：
 
 - 支持 `--env-file` 时显式传 `.env`。
 - `env` / `printenv` 看不到未 export 的 `.env`；workspace 下 `ls -a` 也看不到项目根 `.env`，二者都不能用于宣称缺配置。
-- 检查报缺项时先 `pwd`；路径不对就回项目根重跑，禁止让用户重复填写已经存在的 Key/URL。
-- 不 `cat .env`、不回显 Key；使用 `model_registry.py configured` 或各脚本 `check`。
+- 检查报缺项时先 `pwd`；路径不对就按运行时指定的目录重跑，禁止让用户重复填写已经存在的 Key/URL。
+- 禁止读取或展示配置文件原文、密钥和凭据。只允许使用 `model_registry.py configured` 或各脚本 `check`。
 
 ## SKILL 与站内信息
 
@@ -46,7 +46,7 @@
 
 - 账号、粉丝、作品、最近发布、身份 → `skill-my-account`（覆盖小红书、抖音、快手、知乎、视频号）；未登录再提示扫码。
 - 帖子评论 → `skill-xhs-comment-reply` 抓取，`skill-comment-insights` 分析。
-- 画像 → 项目根 `profiles/`；历史产物 → 项目根 `outputs/`。
+- 画像 → 业务目录 `profiles/`；历史产物 → 业务目录 `outputs/`。
 
 清晰单层任务直接执行；跨两层以上或明显多步骤任务先给简短 Plan。一个任务可组合多个 SKILL，但不要运行无关层。
 
@@ -60,7 +60,7 @@
 
 ## 媒体模型选择
 
-调用视频、音乐或云 TTS 前，从项目根用 `model_registry.py configured --group ... --env-file .env` 脱敏查询。用户点名且已配置就使用；只有一个可用就显式选择；多个可用就列出并询问，不按默认值擅选；零个则提示配置且不发付费请求。选定后整条任务保持同一 provider/model，具体命令按对应 SKILL 执行。
+调用视频、音乐或云 TTS 前，使用项目的 `model_registry.py configured --group ... --env-file .env` 脱敏查询。用户点名且已配置就使用；只有一个可用就显式选择；多个可用就列出并询问，不按默认值擅选；零个则提示配置且不发付费请求。选定后整条任务保持同一 provider/model，具体命令按对应 SKILL 执行。
 
 ## 制作与自检
 
@@ -101,9 +101,9 @@ python skills/builtin/skill-publish-log/scripts/log.py record --platform <平台
 
 - 用户素材在 `assets/`；明确要求使用时读取并传入制作流程。
 - 对话附件由后端按会话隔离，并在本轮消息中提供唯一的“系统附件清单”。只能使用清单明确列出的路径，禁止扫描、枚举或猜测 `outputs/_inbox/` 中的其他文件。需要纳入项目时把清单文件复制到 `outputs/<项目>/assets/` 后使用，保留 inbox 原件以支持安全重试；不要向用户复述上传过程、附件清单或内部路径。
-- 每个画像是项目根 `profiles/<画像>/` 下的一组 `identity/style/audience/platforms/preferences/memory.md`，代表一个跨平台人设。
+- 每个画像是业务目录 `profiles/<画像>/` 下的一组 `identity/style/audience/platforms/preferences/memory.md`，代表一个跨平台人设。
 - 发现、策划、发布、归因读取六维；制作只凝练制作相关维度。未指定画像时走通用模式，可提示指定画像效果更好。
-- 项目根 `profiles/<当前画像>/memory.md` 是该会话唯一的账号长期记忆；每轮以消息中声明的当前画像为准，不从其他画像推断或借用经验。
+- 业务目录 `profiles/<当前画像>/memory.md` 是该会话唯一的账号长期记忆；每轮以消息中声明的当前画像为准，不从其他画像推断或借用经验。
 - 工作区根目录的全局 `MEMORY.md` 在 Easel 中不承载用户画像、账号经验或创作红线：不要读取、写入或调用 memory 工具检索它。通用模式不使用任何画像的 `memory.md`。
 - 不得为了切换画像而改写、复制或软链接全局 `MEMORY.md`；并行会话必须各自直接读取所绑定画像目录，避免互相覆盖。
 

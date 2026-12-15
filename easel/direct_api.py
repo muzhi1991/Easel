@@ -6,6 +6,8 @@ import json
 import os
 import re
 from pathlib import Path
+
+from easel.instance import data_root
 from urllib.parse import urlsplit
 
 import httpx
@@ -26,7 +28,7 @@ class DirectAPIError(Exception):
 
 def read_settings(env_file: Path | None = None) -> dict[str, str]:
     settings = {}
-    path = env_file if env_file is not None else PROJECT_ROOT / ".env"
+    path = env_file if env_file is not None else data_root(PROJECT_ROOT) / ".env"
     if path.is_file():
         for line in path.read_text(encoding="utf-8").splitlines():
             line = line.strip()

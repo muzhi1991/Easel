@@ -5,17 +5,18 @@ import os
 import sys
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.harnesses import store
 
 
 def initialize_runtime(root: Path, default: str = "api") -> str:
     if default not in store.IDS:
         raise ValueError("未知默认执行引擎")
-    config_path = root / "outputs" / "_harness" / "config.json"
+    config_path = data_root(root) / "outputs" / "_harness" / "config.json"
     config = store.read_json(config_path)
     if "runtime" in config:
-        return store.settings(root / "outputs", {})["runtime"]
-    env_path = root / ".env"
+        return store.settings(data_root(root) / "outputs", {})["runtime"]
+    env_path = data_root(root) / ".env"
     environment = {}
     if env_path.is_file():
         for line in env_path.read_text(encoding="utf-8-sig").splitlines():
@@ -24,8 +25,8 @@ def initialize_runtime(root: Path, default: str = "api") -> str:
                 environment[key.strip()] = value.strip().strip("\"'")
     environment.update(os.environ)
     if "EASEL_AGENT_RUNTIME" in environment:
-        return store.settings(root / "outputs", environment)["runtime"]
-    store.settings(root / "outputs", {"EASEL_AGENT_RUNTIME": default})
+        return store.settings(data_root(root) / "outputs", environment)["runtime"]
+    store.settings(data_root(root) / "outputs", {"EASEL_AGENT_RUNTIME": default})
     store.write_json(config_path, {**config, "runtime": default})
     return default
 

@@ -39,6 +39,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[4]))
+from easel.instance import data_root
 from easel import account_scope
 
 # PROJECT_ROOT：优先 EASEL_ROOT env（gateway/CLI/web 注入），否则按 __file__ 上溯。
@@ -159,7 +160,7 @@ def die(msg: str, code: int = 1):
 def _resolve(path_str: str) -> Path:
     """相对路径一律挂到 PROJECT_ROOT 下（CLI 从仓库根或别处跑都一致）。"""
     p = Path(path_str).expanduser()
-    return p if p.is_absolute() else (PROJECT_ROOT / p)
+    return p if p.is_absolute() else ((data_root(PROJECT_ROOT) if p.parts[:1] == ("outputs",) else PROJECT_ROOT) / p)
 
 
 def _require_playwright():
@@ -830,7 +831,7 @@ def _read_display_name(page) -> str:
 
 def cmd_login(argv: list[str]) -> int:
     args = _login_parser().parse_args(argv)
-    root = PROJECT_ROOT / "outputs" / "_login"
+    root = data_root(PROJECT_ROOT) / "outputs" / "_login"
     qr_out = _resolve(args.qr_out) if args.qr_out else (root / "toutiao.png")
     status_file = (Path(args.status_file).expanduser() if args.status_file
                    else (root / "toutiao.json"))
@@ -1006,7 +1007,7 @@ def _selftest() -> int:
     assert IMAGE_LINE_RE.match("![](outputs/x/a.png)"), "图片占位符正则应能匹配 ![]()"
     assert not IMAGE_LINE_RE.match("普通段落"), "图片占位符正则不该匹配普通文字"
     # 相对路径必须挂到 PROJECT_ROOT，且产物只能落 outputs/<主题> 或注册系统目录
-    assert _resolve("outputs/x/a.md") == PROJECT_ROOT / "outputs/x/a.md"
+    assert _resolve("outputs/x/a.md") == data_root(PROJECT_ROOT) / "outputs/x/a.md"
     assert _resolve(str(Path.home())).is_absolute()
     try:
         output_paths.validate_output_path("outputs/toutiao-app-upgrade/note.md")
