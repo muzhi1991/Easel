@@ -89,7 +89,25 @@ git merge --no-ff upstream/main
 
 ## dev CI 与部署包
 
-`Dev CI` 在推送 `dev`、向 `dev` 提交 PR 或手动触发时运行。Linux 和 macOS 执行 Python 测试与维护校验；Linux 构建前端并运行前端测试。PR 只检查，不生成完整部署包；推送和手动运行在所有检查通过后生成 `easel-dev-<完整提交号>` artifact，保留30天。临时前端 artifact 保留7天。
+[Dev CI](../.github/workflows/dev-ci.yml) 的日常检查包括 Linux 上的维护校验、Python 核心与技能测试，以及前端 lint、测试和构建。保留贡献指南要求的本地验证，日常提交无需额外手动触发 CI。
+
+| 触发方式 | 检查范围 | 完整部署包 |
+| --- | --- | --- |
+| 推送到 `dev` | 日常检查 | 通过后生成 |
+| 向 `dev` 提交或更新 PR | 日常检查 | 不生成 |
+| 手动运行 | 日常检查，加跑 macOS 维护校验与 Python 测试 | 全部通过后生成 |
+
+重要版本验收或修改 FFmpeg、系统路径等平台相关逻辑时，可对已推送的分支手动运行完整检查。以下命令以 `dev` 为例，验收工作分支时将 `--ref dev` 换成对应分支。
+
+```bash
+gh workflow run dev-ci.yml --repo muzhi1991/Easel --ref dev
+```
+
+在 [Dev CI 运行记录](https://github.com/muzhi1991/Easel/actions/workflows/dev-ci.yml) 核对分支、提交号和各任务结果。手动与自动运行互不取消。若 macOS 任务没有执行步骤，且 GitHub 提示托管机器容量不足，说明该提交尚未完成 macOS 验证。需要验收时等资源恢复后重试失败任务，日常打包不受影响。
+
+完整部署包 `easel-dev-<完整提交号>` 保留 30 天，临时前端 artifact 保留 7 天。
+
+上述触发规则只适用于 `Dev CI`。[自定义数据源](../.github/workflows/trend-collectors.yml) 等专项工作流独立运行，修改前端或趋势采集相关文件时仍可能看到 macOS 和 Windows 任务。
 
 在 GitHub Actions 的对应运行页面下载部署包 artifact，里面包含 `easel-dev-<短提交号>.tar.gz` 和 `SHA256SUMS`。也可使用运行摘要中的 `gh run download` 命令下载。Mac 上用 `shasum -a 256 -c SHA256SUMS` 校验，然后解压到独立目录检查；包内 `BUILD-INFO.json` 记录提交号和前端文件校验值。
 
@@ -97,7 +115,7 @@ git merge --no-ff upstream/main
 
 此工作流仅检查、打包和上传，不连接本地机器、不配置 SSH 或自托管 runner、不部署、不重启服务。产物准备好不代表运行版本已经更新；实际部署另按维护窗口安排。
 
-本 fork 不使用 Windows，日常检查以 `Dev CI` 的 Linux/macOS 结果为准；`dev` 的 Native tool budget acceptance 专项验收只跑 Linux。`main` 中官方工作流文件保持原样，但在本 fork 的 GitHub Actions 设置中停用名为 `CI` 的工作流，避免官方 Windows 测试和每日真实安装任务重复报错。此设置不影响官方仓库，也不影响 `Dev CI` 的测试、前端构建和部署包。停用命令为 `gh workflow disable ci.yml --repo muzhi1991/Easel`；未来需要验证官方完整矩阵时，可用 `gh workflow enable ci.yml --repo muzhi1991/Easel` 恢复。同步上游后检查该工作流仍处于停用状态。
+本 fork 不使用 Windows，日常检查以 `Dev CI` 的 Linux 和前端结果为准；`dev` 的 Native tool budget acceptance 专项验收只跑 Linux。`main` 中官方工作流文件保持原样，但在本 fork 的 GitHub Actions 设置中停用名为 `CI` 的工作流，避免官方 Windows 测试和每日真实安装任务重复报错。此设置不影响官方仓库，也不影响 `Dev CI` 的测试、前端构建和部署包。停用命令为 `gh workflow disable ci.yml --repo muzhi1991/Easel`；未来需要验证官方完整矩阵时，可用 `gh workflow enable ci.yml --repo muzhi1991/Easel` 恢复。同步上游后检查该工作流仍处于停用状态。
 
 ## 统一 Web 启动入口
 
