@@ -19,6 +19,7 @@ import sys
 import time
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.commands.doctor import cmd_doctor
 from easel.commands.gateway import cmd_gateway
 from easel.commands.ping import cmd_ping
@@ -36,7 +37,7 @@ from easel import harnesses
 from easel.harnesses.base import HarnessError
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PROFILES_DIR = PROJECT_ROOT / "profiles"
+PROFILES_DIR = data_root(PROJECT_ROOT) / "profiles"
 PROFILE = "easel"
 
 
@@ -46,7 +47,7 @@ def _proxy_env() -> dict[str, str]:
 
     env = proxy_environment(dict(os.environ),
                             "localhost,127.0.0.1,*.xiaohongshu.com,*.devops.xiaohongshu.com,10.*",
-                            env_file=PROJECT_ROOT / ".env")
+                            env_file=data_root(PROJECT_ROOT) / ".env")
     env.setdefault("EASEL_ROOT", str(PROJECT_ROOT))
     return env
 
@@ -132,10 +133,10 @@ def cmd_chat(_args) -> int:
         print(f"\n  {YELLOW}→{NC} 通用模式")
 
     session_key = f"easel-{time.strftime('%m%d-%H%M%S')}"
-    account_scope.bind_session(PROJECT_ROOT / "outputs" / "_sessions", session_key, selected_persona or "")
+    account_scope.bind_session(data_root(PROJECT_ROOT) / "outputs" / "_sessions", session_key, selected_persona or "")
 
     settings = read_settings()
-    runtime = harnesses.settings(PROJECT_ROOT / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(data_root(PROJECT_ROOT) / "outputs", settings)["runtime"]
     if runtime not in ("api", "openclaw"):
         print(f"  Agent 底座：{runtime}（/exit 退出）")
         native_id = ""
@@ -153,7 +154,8 @@ def cmd_chat(_args) -> int:
                     # timeout 与同命令的 openclaw TUI / web 路径对齐（TIMEOUT_CHAT=7200）：
                     # chat 可能中途触发制作层任务，console_turn 默认 1800s 会把它掐断。
                     _, native_id = asyncio.run(harnesses.console_turn(
-                        chat_turn_message(message, selected_persona), PROJECT_ROOT,
+                        (message if runtime == "hermes" and data_root(PROJECT_ROOT) != PROJECT_ROOT
+                         else chat_turn_message(message, selected_persona)), PROJECT_ROOT,
                         {**settings, **_proxy_env(), "EASEL_ACCOUNT_PERSONA": selected_persona or ""}, native_id, on_bind=remember,
                         timeout=TIMEOUT_CHAT))
                     print()
@@ -170,7 +172,7 @@ def cmd_chat(_args) -> int:
         async def reply(message):
             async for kind, text in stream_chat(
                     read_settings(), message, system=system,
-                    history_file=history_path(PROJECT_ROOT / "outputs" / "_sessions", session_key),
+                    history_file=history_path(data_root(PROJECT_ROOT) / "outputs" / "_sessions", session_key),
                     timeout=TIMEOUT_CHAT):
                 if kind == "token":
                     print(text, end="", flush=True)
@@ -274,7 +276,7 @@ def cmd_web(args) -> int:
     env = web_environment(_proxy_env())
     # Dedicated media credentials only; inherited environment takes precedence.
     # Do not source .env as shell code or export unrelated provider secrets.
-    env_file = PROJECT_ROOT / ".env"
+    env_file = data_root(PROJECT_ROOT) / ".env"
     if env_file.is_file():
         for raw in env_file.read_text(encoding="utf-8").splitlines():
             line = raw.strip().removeprefix("export ").strip()

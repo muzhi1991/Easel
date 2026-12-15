@@ -67,7 +67,7 @@ class ACPAdapter:
             if not isinstance(initialized, dict) or initialized.get("protocolVersion") != 1:
                 raise HarnessError("Agent 不支持 ACP v1")
             capabilities = initialized.get("agentCapabilities") or {}
-            params = {"cwd": str(request.cwd), "mcpServers": []}
+            params = {"cwd": str(request.session_cwd), "mcpServers": []}
             if session_id and rpc.native_id == session_id:
                 result = rpc.session_info
             elif session_id:
@@ -88,7 +88,7 @@ class ACPAdapter:
             rpc.session_info = result
             if request.model:
                 await self.set_model(rpc, result, session_id, request.model)
-            prompt = harness_instructions(request) + "\n\n" + request.prompt
+            prompt = request.prompt if request.instruction_revision else harness_instructions(request) + "\n\n" + request.prompt
             if request.before_prompt:
                 request.before_prompt(session_id)
             active = True

@@ -39,6 +39,13 @@ class RunRequest:
     images: tuple[str, ...] = ()
     before_prompt: Callable[[str], None] | None = None
     hermes_auto_approve: bool = False
+    turn_context: str = ""
+    agent_workspace: Path | None = None
+    instruction_revision: str = ""
+
+    @property
+    def session_cwd(self) -> Path:
+        return self.agent_workspace or self.cwd
 
 
 class Adapter(Protocol):

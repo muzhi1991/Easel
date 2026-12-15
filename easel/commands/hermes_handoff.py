@@ -6,6 +6,8 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+
+from easel.instance import data_root
 import re
 import sqlite3
 import tempfile
@@ -21,7 +23,7 @@ from easel.openclaw_workspace import state_dir
 
 
 def prepare(root: Path, *, apply=False, expected=None):
-    sessions = root / 'outputs' / '_sessions'
+    sessions = data_root(root) / 'outputs' / '_sessions'
     source = sessions / 'conversations.sqlite'
     if not source.is_file():
         raise HarnessError('未找到服务端会话库')
@@ -44,7 +46,7 @@ def prepare(root: Path, *, apply=False, expected=None):
                         or identifier != item['id'] or identifier != 'shared_' + key
                         or item.get('source') != 'server' or item.get('pendingTurnId')
                         or (persona and (not valid_persona_name(persona)
-                                         or not (root / 'profiles' / persona).is_dir()))):
+                                         or not (data_root(root) / 'profiles' / persona).is_dir()))):
                     raise HarnessError('对话归属不明、画像缺失或有未完成的轮次')
                 existing = hermes_history.lookup(db, key, identifier)
                 if existing:

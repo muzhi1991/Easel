@@ -22,6 +22,7 @@ from pathlib import Path
 
 import os
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -36,7 +37,7 @@ GEN_URL = "https://passport.bilibili.com/x/passport-tv-login/qrcode/auth_code"
 POLL_URL = "https://passport.bilibili.com/x/passport-tv-login/qrcode/poll"
 
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
-DEFAULT_QR_OUT = account_scope.directory(PROJECT_ROOT / "outputs" / "_login") / "bilibili.png"
+DEFAULT_QR_OUT = account_scope.directory(data_root(PROJECT_ROOT) / "outputs" / "_login") / "bilibili.png"
 DEFAULT_COOKIE = account_scope.cookie_path(PROJECT_ROOT)
 
 

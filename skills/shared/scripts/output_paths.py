@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 
 
 def _discover_root() -> Path:
@@ -21,7 +25,7 @@ def _discover_root() -> Path:
 
 
 PROJECT_ROOT = _discover_root()
-OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+OUTPUTS_DIR = data_root(PROJECT_ROOT) / "outputs"
 GENERIC_PROJECT_NAMES = {
     "output", "outputs", "result", "results", "temp", "tmp", "test", "demo",
     "xhs", "douyin", "video", "audio", "image", "images", "project", "untitled",
@@ -47,7 +51,7 @@ def validate_output_path(
     must opt in and may only use the registered underscore-prefixed locations.
     """
     raw = Path(value).expanduser()
-    resolved = raw.resolve() if raw.is_absolute() else (PROJECT_ROOT / raw).resolve()
+    resolved = raw.resolve() if raw.is_absolute() else (data_root(PROJECT_ROOT) / raw).resolve()
     root = OUTPUTS_DIR.resolve()
     try:
         rel = resolved.relative_to(root)

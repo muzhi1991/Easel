@@ -10,6 +10,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from easel.instance import data_root
+
 
 def runtime():
     try:
@@ -19,9 +21,9 @@ def runtime():
     from easel.direct_api import read_settings
     from easel.harnesses.store import settings
     root = Path(__file__).resolve().parents[1]
-    runtime_id = settings(root / 'outputs', read_settings(root / '.env'))['runtime']
+    runtime_id = settings(data_root(root) / 'outputs', read_settings(data_root(root) / '.env'))['runtime']
     from easel.runtime_env import proxy_environment
-    env = proxy_environment(dict(os.environ), "127.0.0.1,localhost", env_file=root / '.env')
+    env = proxy_environment(dict(os.environ), "127.0.0.1,localhost", env_file=data_root(root) / '.env')
     proxies = {k: v for k, v in env.items() if k.lower() in
                ("http_proxy", "https_proxy", "all_proxy", "no_proxy")}
     return MediaRuntime(agent_runtime=runtime_id, proxy_env=proxies)

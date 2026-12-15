@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 from urllib.parse import urlparse
 
@@ -78,7 +79,7 @@ SELECTORS = {
 }
 PROFILE_NAME = "DouyinProfile"
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
-DEFAULT_QR_OUT = account_scope.directory(PROJECT_ROOT / "outputs" / "_login") / "douyin.png"
+DEFAULT_QR_OUT = account_scope.directory(data_root(PROJECT_ROOT) / "outputs" / "_login") / "douyin.png"
 
 # 短信验证墙的多步流程选择器（跨引擎，逐个 query_selector 尝试；真机首次跑后据 dump 校准）。
 # 扫码后先出「验证方式选择屏」→ 选「接收短信验证码」进发码屏 → 点「获取验证码」下发短信。

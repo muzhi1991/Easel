@@ -10,6 +10,7 @@ import urllib.request
 
 from easel.gateway_endpoint import healthz_url, port_source, resolve_gateway_port
 from easel.openclaw_cmd import openclaw_base_cmd
+from easel.instance import data_root
 from easel.direct_api import DirectAPIError, PROJECT_ROOT, read_settings, stream_chat
 
 GREEN = "\033[0;32m"
@@ -23,7 +24,7 @@ def _proxy_env() -> dict[str, str]:
 
     return proxy_environment(dict(os.environ),
                              "localhost,127.0.0.1,*.xiaohongshu.com,*.devops.xiaohongshu.com,10.*",
-                             env_file=PROJECT_ROOT / ".env")
+                             env_file=data_root(PROJECT_ROOT) / ".env")
 
 
 def _step(label: str, cmd: list[str], timeout: int = 30,
@@ -57,7 +58,7 @@ def cmd_ping(_args) -> int:
     from easel import harnesses
     from easel.harnesses.base import HarnessError
     root = Path(__file__).resolve().parents[2]
-    runtime = harnesses.settings(root / "outputs", settings)["runtime"]
+    runtime = harnesses.settings(data_root(root) / "outputs", settings)["runtime"]
     if runtime not in ("api", "openclaw"):
         try:
             asyncio.run(asyncio.wait_for(

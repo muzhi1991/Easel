@@ -11,6 +11,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from easel.instance import data_root
 from easel.timeouts import TIMEOUT_REMOTION_PROBE, TIMEOUT_REMOTION_CLEANUP
 from .harnesses.store import read_json, write_json
 
@@ -75,7 +76,7 @@ def project_info(directory: Path) -> dict:
 
 
 def discover(root: Path, env: dict[str, str]) -> dict:
-    config = read_json(root / "outputs/_harness/remotion.json")
+    config = read_json(data_root(root) / "outputs/_harness/remotion.json")
     candidates = [config.get("path"), env.get("REMOTION_PROJECT")]
     candidates.append(str(root / "skills/builtin/video-production/vendor/video-pipeline-sdk/deps/remotion"))
     for item in env.get("PATH", "").split(os.pathsep):
@@ -95,13 +96,13 @@ def discover(root: Path, env: dict[str, str]) -> dict:
     current = next((item for item in projects if item["path"] == selected), None)
     if selected and current is None:
         current = project_info(Path(selected))
-    verified = read_json(root / "outputs/_harness/remotion-probe.json")
+    verified = read_json(data_root(root) / "outputs/_harness/remotion-probe.json")
     return {"projects": projects, "selected": current, "probe": verified if current and
             current["ready"] and verified.get("fingerprint") == current["fingerprint"] else None}
 
 
 def environment(root: Path, env: dict[str, str]) -> dict[str, str]:
-    config = read_json(root / "outputs/_harness/remotion.json")
+    config = read_json(data_root(root) / "outputs/_harness/remotion.json")
     preference = config.get("path")
     if not preference:
         return env
@@ -112,7 +113,7 @@ def render_frame(root: Path, env: dict[str, str]) -> dict:
     current = discover(root, env)["selected"]
     if not current or not current["ready"]:
         raise ValueError("先选择依赖齐全的本机 Remotion 工程")
-    report_path = root / "outputs/_harness/remotion-probe.json"
+    report_path = data_root(root) / "outputs/_harness/remotion-probe.json"
     report_path.unlink(missing_ok=True)
     project = Path(current["path"])
     modules = project / "node_modules"

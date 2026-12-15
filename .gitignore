@@ -66,7 +66,7 @@ logs/
 cookies.json
 
 # Local account profiles (publish only the reusable template)
-profiles/*/
+/profiles/*
 !profiles/_template/
 !profiles/_template/**
 
@@ -97,3 +97,6 @@ skills/builtin/video-production/vendor/**/*large-v3*
 
 # 故障评估报告运行产物（issue #108，CI 与本地 pytest --junitxml 输出）
 reports/
+
+# Local installation → private instance
+/.easel-workspace

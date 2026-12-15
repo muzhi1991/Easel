@@ -23,6 +23,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 from urllib.parse import unquote, urlparse
 
@@ -36,7 +37,7 @@ import login_qr  # noqa: E402
 import login_state  # noqa: E402
 
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
-LOGIN_DIR = account_scope.directory(PROJECT_ROOT / "outputs" / "_login")
+LOGIN_DIR = account_scope.directory(data_root(PROJECT_ROOT) / "outputs" / "_login")
 PROFILE_NAME = "WeixinMpProfile"
 MP_HOME = "https://mp.weixin.qq.com/"
 LAUNCH_ARGS = [
@@ -84,9 +85,9 @@ def resolve_content_image(src, html_path):
             return None
         if str(parts[0]).startswith(("_", ".")) or str(parts[0]).lower() in {"analytics", "wechat"}:
             return None
-        candidate = (PROJECT_ROOT / "outputs").joinpath(*parts).resolve()
+        candidate = (data_root(PROJECT_ROOT) / "outputs").joinpath(*parts).resolve()
         try:
-            candidate.relative_to((PROJECT_ROOT / "outputs").resolve())
+            candidate.relative_to((data_root(PROJECT_ROOT) / "outputs").resolve())
         except ValueError:
             return None
         if candidate.suffix.lower() in _IMG_OK and candidate.is_file():

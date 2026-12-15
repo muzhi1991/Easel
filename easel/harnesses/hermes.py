@@ -1,12 +1,17 @@
 """Hermes Agent integration through its ACP v1 stdio server."""
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
+from pathlib import Path
 from collections.abc import Mapping
 from dataclasses import replace
 from urllib.parse import urlsplit
 
+from easel.instance import data_root
+from easel.manual_publish import publishing_mode
+from easel.persona import hermes_turn
 from .acp import ACPAdapter
 from .base import Descriptor, HarnessError, RunRequest
 from .commands import hermes_command
@@ -79,11 +84,34 @@ class HermesAdapter(ACPAdapter):
                     bind_hermes(request.cwd, native, request.env["EASEL_ACCOUNT_PERSONA"])
                 except (OSError, ValueError) as exc:
                     raise HarnessError("无法确认 Hermes 账号画像，已停止提交") from exc
+            if request.instruction_revision and not request.native_id:
+                from easel.commands.hermes_workspace import session_stamp
+                from .store import write_json
+                write_json(session_stamp(request.session_cwd, native),
+                           {"revision": request.instruction_revision})
             if request.before_prompt:
                 request.before_prompt(native)
 
         # Read the host's preference before stripping the environment for ACP.
         auto = request.env.get("EASEL_HERMES_AUTO_APPROVE") == "1" and request.sandbox == "workspace-write"
+        workspace = data_root(request.cwd)
+        if workspace != request.cwd:
+            from easel.commands.hermes_workspace import refresh_session, sync
+
+            home = request.env.get("HERMES_HOME")
+            if home and Path(home).expanduser().resolve() not in (
+                    Path.home() / ".hermes", Path.home() / ".hermes/profiles/easel"):
+                raise HarnessError("Hermes profile 与工作空间不匹配")
+            revision = await asyncio.to_thread(sync, request.cwd)
+            if request.native_id:
+                await asyncio.to_thread(refresh_session, workspace, request.native_id,
+                                        revision, command[0], self._profile_env(request.env))
+            prompt = hermes_turn(
+                request.prompt, request.env.get("EASEL_ACCOUNT_PERSONA"), context=request.turn_context,
+                manual=publishing_mode(request.env) == "manual", sandbox=request.sandbox,
+                auto=auto, video=request.env.get("REMOTION_PROJECT", ""))
+            request = replace(request, prompt=prompt, agent_workspace=workspace, instruction_revision=revision)
+
         await super().run(replace(request, command=command, env=self._profile_env(request.env),
                                   before_prompt=prepare, hermes_auto_approve=auto), emit, ask, bind)
 

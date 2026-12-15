@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 from urllib.parse import urljoin, urlparse
 
@@ -1058,7 +1059,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
                     elif act == "screenshot":
                         # 截图到指定路径（相对工作目录）
                         import pathlib as _pl
-                        _cwd = _pl.Path.cwd()
+                        _cwd = data_root(_pl.Path.cwd())
                         _sp = _cwd / val if val else _cwd / "outputs/_login/debug-screenshot.png"
                         _sp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(_sp))
@@ -1134,7 +1135,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
                                            snapshot_ids=snapshot_ids)
                 if verdict.outcome != "verified":
                     try:  # 失败留现场，供排错
-                        fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                        fp = data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
                         fp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(fp))
                     except Exception:
@@ -1151,7 +1152,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
             elif chk:
                 if not ui_ok:
                     try:  # 仅失败时截图，供排错（正常成功不截）
-                        fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                        fp = data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
                         fp.parent.mkdir(parents=True, exist_ok=True)
                         page.screenshot(path=str(fp))
                     except Exception:
@@ -1201,7 +1202,7 @@ def _run_browser(a, headed: bool, do_publish: bool) -> int:
         except PWTimeout as e:
             # 超时（常见：选择器失效 / 上传转码慢）——截图 + dump 当前可见输入控件，便于精修选择器
             try:
-                fp = Path(__file__).resolve().parents[3] / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
+                fp = data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login" / f"{a.platform}-publish-fail.png"
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(fp))
                 print(f"    失败截图：{fp}", file=sys.stderr)
@@ -1719,7 +1720,7 @@ def cmd_login_qr(a) -> int:
         _die(f"未知平台：{a.platform}（支持：{', '.join(PLATFORMS)}）")
     profile = _profile_dir(a.platform, a.profile_base)
     profile.mkdir(parents=True, exist_ok=True)
-    root = Path(__file__).resolve().parents[3] / "outputs" / "_login"
+    root = data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login"
     qr_out = Path(a.qr_out).expanduser() if a.qr_out else root / f"{a.platform}.png"
     sf = a.status_file or str(root / f"{a.platform}.json")
     timeout_s = a.timeout or 180

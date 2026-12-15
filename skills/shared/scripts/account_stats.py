@@ -20,11 +20,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 from urllib.parse import urlparse
 
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
-ANALYTICS_DIR = PROJECT_ROOT / "outputs" / "_analytics"
+ANALYTICS_DIR = data_root(PROJECT_ROOT) / "outputs" / "_analytics"
 # 分层保留：近 KEEP_FULL_DAYS 天全部变化一条不丢；90~DAILY_DAYS 天每天≤1条；更老每周≤1条。
 # 既留住 日/周/月/年 对比所需的老基线，又让总量恒定在几百条(几十KB)、用多年不膨胀。
 KEEP_FULL_DAYS = 90

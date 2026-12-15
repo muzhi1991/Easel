@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("EASEL_ROOT") or str(Path(__file__).resolve().parents[3]))
+from easel.instance import data_root
 from easel import account_scope
 from urllib.parse import parse_qs, urlparse
 
@@ -93,7 +94,7 @@ SELECTORS = {
 
 PROFILE_NAME = "XiaohongshuProfile"
 PROJECT_ROOT = Path(os.environ.get("EASEL_ROOT") or Path(__file__).resolve().parents[3])
-DEFAULT_QR_OUT = account_scope.directory(PROJECT_ROOT / "outputs" / "_login") / "xhs-login-qrcode.png"
+DEFAULT_QR_OUT = account_scope.directory(data_root(PROJECT_ROOT) / "outputs" / "_login") / "xhs-login-qrcode.png"
 
 # Chromium 启动性能参数（提速冷启动；勿禁用图片——二维码是图片）
 LAUNCH_ARGS = [
@@ -929,7 +930,7 @@ def _diag_after_publish(page) -> str:
     shot = ""
     if os.environ.get("EASEL_PUBLISH_DEBUG"):
         try:
-            out = PROJECT_ROOT / "outputs" / "_login" / "xhs-publish-fail.png"
+            out = data_root(PROJECT_ROOT) / "outputs" / "_login" / "xhs-publish-fail.png"
             out.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(out))
             shot = f"（调试截图见 {out}）"
