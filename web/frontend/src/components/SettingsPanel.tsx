@@ -1,6 +1,6 @@
 import ProviderRow from './ProviderRow';
 import ThinkingSelect from './ThinkingSelect';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Children, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import EnvBoard from './EnvBoard';
 import MediaProviders from './MediaProviders';
@@ -13,7 +13,7 @@ import {
   fetchLocalAgents, enableLocalAgent, fetchAvailableModels,
   fetchProxySettings, saveProxySettings,
 } from '../lib/api';
-import type { EnvTool, ModelRow, SelftestResult, LocalAgentInfo, ProxySettings } from '../lib/api';
+import type { EnvTool, ModelChannelsResponse, ModelRow, SelftestResult, LocalAgentInfo, ProxySettings } from '../lib/api';
 import { IconSlidersHorizontal, IconPackage, IconEllipsis } from './settingsIcons';
 
 interface Props {
@@ -197,6 +197,18 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
   const [chatPrimary, setChatPrimary] = useState('');
   const [transRows, setTransRows] = useState<ModelRow[]>([]);
   const [mediaRows, setMediaRows] = useState<Record<string, ModelRow[]>>({});
+  const applyChannels = useCallback(({ channels, primary }: ModelChannelsResponse) => {
+    // Hermes manages chat itself and omits that channel from the settings response.
+    setChatRows(channels.chat?.rows || []);
+    setChatPrimary(primary);
+    setTransRows(channels.transcribe.rows || []);
+    setMediaRows({
+      image: channels.image?.rows || [],
+      video: channels.video?.rows || [],
+      music: channels.music?.rows || [],
+      speech: channels.speech?.rows || [],
+    });
+  }, []);
   const [modelLoading, setModelLoading] = useState(true);
   const [modelErr, setModelErr] = useState('');
   const [selftest, setSelftest] = useState<{ testedAt: number; byBase: Record<string, SelftestResult> } | null>(null);
@@ -246,7 +258,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
       window.dispatchEvent(new Event('easel-model-config'));
       const [agents, channels] = await Promise.all([fetchLocalAgents(), fetchModelChannels()]);
       setLocalAgents(agents.agents);
-      setChatRows(channels.channels.chat.rows || []);
+      setChatRows(channels.channels.chat?.rows || []);
       setChatPrimary(channels.primary);
     } catch (e) {
       setLocalAgentNote(e instanceof Error ? e.message : '接入失败');
@@ -282,21 +294,13 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
     fetchWithRetry(() => fetchModelChannels(configuration), 5, 15000)
       .then((d) => {
         if (!alive) return;
-        setChatRows(d.channels.chat.rows || []);
-        setChatPrimary(d.primary);
-        setTransRows(d.channels.transcribe.rows || []);
-        setMediaRows({
-          image: d.channels.image?.rows || [],
-          video: d.channels.video?.rows || [],
-          music: d.channels.music?.rows || [],
-          speech: d.channels.speech?.rows || [],
-        });
+        applyChannels(d);
         setModelErr('');
       })
       .catch((e) => { if (alive) setModelErr(e instanceof Error ? e.message : '模型配置读取失败'); })
       .finally(() => { if (alive) setModelLoading(false); });
     return () => { alive = false; };
-  }, [harness, selectedHarness]);
+  }, [harness, selectedHarness, applyChannels]);
 
   const doSelftest = useCallback(async (channel: string) => {
     setTesting(true);
@@ -349,15 +353,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
       const d = await fetchWithRetry(() => saveModelConfig(chan, payload, chan === 'chat' ? chatPrimary : undefined), 3, 20000);
       window.dispatchEvent(new Event('easel-media-config'));
       if (chan === 'chat') window.dispatchEvent(new Event('easel-model-config'));
-      setChatRows(d.channels.chat.rows || []);
-      setChatPrimary(d.primary);
-      setTransRows(d.channels.transcribe.rows || []);
-      setMediaRows({
-        image: d.channels.image?.rows || [],
-        video: d.channels.video?.rows || [],
-        music: d.channels.music?.rows || [],
-        speech: d.channels.speech?.rows || [],
-      });
+      applyChannels(d);
       setSavedNote(d.note ? `✓ 已保存（${d.note}）` : '✓ 已保存');
       if (chan === 'chat') {
         const agents = await fetchLocalAgents();
@@ -370,7 +366,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
       setSaving(false);
       setTimeout(() => setSavedNote(''), 6000);
     }
-  }, [chan, chatRows, chatPrimary, transRows, mediaRows, refreshEnv]);
+  }, [chan, chatRows, chatPrimary, transRows, mediaRows, refreshEnv, applyChannels]);
 
   // Esc 关闭
   useEffect(() => {
@@ -491,10 +487,11 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
   ) => {
     // 每行的会话态键：通道#行号 —— 不同通道/删除行后错位不再互相污染（见 modelLists 注释）
     const k = (i: number) => `${board}#${i}`;
+    const empty = rows.length === 0 && Children.count(additionalRows) === 0;
     return (
-    modelLoading && rows.length === 0 ? (
+    modelLoading && empty ? (
       <div className="board"><div className="empty"><span className="spin" /> 正在读取配置…<span className="hint">（后台繁忙时可能稍慢，会自动重试）</span></div></div>
-    ) : rows.length === 0 ? (
+    ) : empty ? (
       <div className="board"><div className="empty">还没有配置。<span className="hint">可在「环境安装」先补齐本地能力。</span></div></div>
     ) : (
       <div className="board">
