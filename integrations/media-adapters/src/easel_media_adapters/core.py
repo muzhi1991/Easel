@@ -9,7 +9,7 @@ import os
 import re
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
@@ -52,6 +52,26 @@ class ImageRequest:
     image: Path | None = None
     mask: Path | None = None
     timeout: float | None = None
+    resolution: str | None = None
+    reference_only: bool = False
+
+    def versioned(self) -> ImageRequest:
+        """Keep earlier versions even if an edit reuses its input/output name."""
+        if not self.image or not 1 <= self.n <= 10 or self.format not in ("png", "jpeg", "webp"):
+            return self
+        output = Path(self.output)
+        folder = output.parent if output.suffix else output
+        stem = output.stem if output.suffix else "image"
+        suffixes = [""] if output.suffix and self.n == 1 else [f"-{i+1}" for i in range(self.n)]
+        for version in range(1, 1001):
+            name = stem if version == 1 else f"{stem}-v{version}"
+            if not any(os.path.lexists(folder / f"{name}{suffix}.{self.format}") for suffix in suffixes):
+                if version == 1:
+                    return self
+                if not output.suffix and self.n == 1:
+                    name += "-1"
+                return replace(self, output=folder / f"{name}.{self.format}")
+        raise MediaError("图片已有过多版本，请更换文件名")
 
 
 @dataclass(frozen=True)
@@ -138,7 +158,18 @@ class MediaRuntime:
             from .yue2 import YuE2Adapter
             from .codex_image import CodexImageAdapter
             from .image import OpenAIImageAdapter
-            adapters = {"codex-image": CodexImageAdapter(agent_runtime, proxy_env), "openai-image": OpenAIImageAdapter(), "qwen-asr-aligner": QwenAdapter(), "openai-transcription": OpenAITranscriptionAdapter(), "h3-video": H3Adapter(), "rapidocr": RapidOCRAdapter(), "openai-speech": OpenAISpeechAdapter(), "yue2-music": YuE2Adapter()}
+            from .gemini_image import GeminiImageAdapter
+            adapters = {
+                "codex-image": CodexImageAdapter(agent_runtime, proxy_env),
+                "openai-image": OpenAIImageAdapter(),
+                "gemini-image": GeminiImageAdapter(),
+                "qwen-asr-aligner": QwenAdapter(),
+                "openai-transcription": OpenAITranscriptionAdapter(),
+                "h3-video": H3Adapter(),
+                "rapidocr": RapidOCRAdapter(),
+                "openai-speech": OpenAISpeechAdapter(),
+                "yue2-music": YuE2Adapter(),
+            }
             for entry in importlib.metadata.entry_points(group="easel.media_adapters"):
                 if entry.name not in adapters:
                     adapters[entry.name] = entry.load()()
@@ -216,11 +247,15 @@ class MediaRuntime:
 
     def save_provider(self, provider: dict, default_channels: list[str] | None = None) -> dict:
         clean = self.validate(provider)
-        supported = self.adapters[clean["adapter"]].descriptor["channels"]
+        supported = list(self.adapters[clean["adapter"]].descriptor["channels"])
+        if "image" in supported and clean["settings"].get("supports_edit"):
+            supported.append("image_edit")
         if any(ch not in supported for ch in (default_channels or [])):
             raise MediaError("此适配器不支持所选通道")
         with file_lock(self.path.with_suffix(".lock")):
             data = self.load()
+            if data["defaults"].get("image_edit") == clean["id"] and "image_edit" not in supported:
+                raise MediaError("请先切换默认图片编辑供应商，再关闭编辑能力")
             # Changing an adapter must not strand defaults for channels it no longer supports.
             for ch, pid in list(data["defaults"].items()):
                 if pid == clean["id"] and ch not in supported:
@@ -245,8 +280,10 @@ class MediaRuntime:
             data["providers"] = [p for p in data["providers"] if p["id"] != pid]
             self._write(data)
 
-    def resolve(self, channel: str, pid: str | None = None) -> tuple[dict, Adapter]:
+    def resolve(self, channel: str, pid: str | None = None, *, editing: bool = False) -> tuple[dict, Adapter]:
         data = self.load()
+        if channel == "image" and editing and not pid:
+            pid = data["defaults"].get("image_edit")
         pid = pid or data["defaults"].get(channel)
         if not pid:
             raise MediaError(f"未配置 {channel} 默认供应商；请在设置页添加或手动选择可选后端")
@@ -268,11 +305,14 @@ class MediaRuntime:
         return self.adapters[provider["adapter"]].probe(provider)
 
     def submit(self, channel: str, capability: str, request: Any, pid: str | None = None) -> dict:
-        provider, adapter = self.resolve(channel, pid)
+        editing = isinstance(request, ImageRequest) and bool(request.image) and not request.reference_only
+        provider, adapter = self.resolve(channel, pid, editing=editing)
         if capability not in adapter.descriptor["capabilities"]:
             raise MediaError(f"此供应商不支持能力 {capability}")
         # Cross-process serialization: ASR and alignment share one GPU. Never overlap our own jobs.
         resource = getattr(adapter, "concurrency_key", lambda p: p["id"])(provider)
         lock_id = hashlib.sha256(resource.encode()).hexdigest()
         with file_lock(self.path.parent / "locks" / f"{lock_id}.lock"):
+            if isinstance(request, ImageRequest):
+                request = request.versioned()
             return adapter.submit(provider, capability, request)

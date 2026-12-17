@@ -23,8 +23,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--env-file', help='项目 .env 文件')
     parser.add_argument('--image', help='参考产品图片；调用统一图片编辑接口')
     parser.add_argument('--mask', help='可选编辑遮罩')
-    parser.add_argument('--size', default='1:1', help='比例或像素尺寸，默认 1:1 → 1024x1024')
-    parser.add_argument('--resolution', choices=ai_image.VALID_RESOLUTIONS, default='2k', help='仅旧异步接口使用的分辨率档位')
+    parser.add_argument('--reference-only', action='store_true', help='参考图创作新图，使用默认生图模型')
+    parser.add_argument('--size', help='比例或像素尺寸，默认 1:1 → 1024x1024')
+    parser.add_argument('--resolution', choices=ai_image.VALID_RESOLUTIONS, help='Google 或异步接口的分辨率档位')
     parser.add_argument('--quality', help='服务支持的图片质量参数')
     parser.add_argument('--n', type=int, default=1, help='生成张数')
     parser.add_argument('--mode', choices=('sync', 'async'), help='传给统一入口的接口模式')
@@ -45,7 +46,7 @@ def main(argv: list[str] | None = None) -> None:
         if args.mask and not args.image:
             raise ValueError('遮罩必须与参考图片一起使用')
         size = args.size
-        if ':' in size:
+        if size and ':' in size:
             size = next((pixels for pixels, ratio in ai_image.PIXEL_TO_RATIO.items() if ratio == size), '')
             if not size:
                 raise ValueError('不支持的比例，请指定模型支持的像素尺寸')
@@ -53,10 +54,14 @@ def main(argv: list[str] | None = None) -> None:
         filename = f'image-{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:8]}.{args.format}'
         output = Path(args.output_dir) / filename
         forwarded = ['img2img' if args.image else 'text2img', '--prompt', prompt,
-                     '--output', str(output), '--size', size, '--n', str(args.n),
-                     '--format', args.format, '--resolution', args.resolution,
+                     '--output', str(output), '--n', str(args.n),
+                     '--format', args.format,
                      '--poll-interval', str(args.poll_interval)]
-        for key in ('provider', 'env_file', 'image', 'mask', 'quality', 'mode', 'timeout'):
+        if size:
+            forwarded.extend(['--size', size])
+        if args.image and args.reference_only:
+            forwarded.append('--reference-only')
+        for key in ('resolution', 'provider', 'env_file', 'image', 'mask', 'quality', 'mode', 'timeout'):
             value = getattr(args, key)
             if value is not None:
                 forwarded.extend(['--' + key.replace('_', '-'), str(value)])

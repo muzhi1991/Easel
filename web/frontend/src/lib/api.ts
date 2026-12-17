@@ -20,7 +20,7 @@ export interface MediaField {
   required?: boolean; default?: string | number | boolean; min?: number; max?: number; choices?: string[];
 }
 export interface MediaAdapter {
-  id: string; name: string; channels: string[]; capabilities: string[]; fields: MediaField[];
+  id: string; name: string; credential_label?: string; channels: string[]; capabilities: string[]; fields: MediaField[];
 }
 export interface MediaProvider {
   id: string; name: string; adapter: string; settings: Record<string, string | number | boolean>;
@@ -33,6 +33,8 @@ export const saveMediaProvider = (provider: MediaProvider, defaultChannels: stri
   request<MediaConfiguration>('/api/settings/media', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, defaultChannels }),
   });
+export const clearImageEditor = () =>
+  request<MediaConfiguration>('/api/settings/media/defaults/image-edit', { method: 'DELETE' });
 export const deleteMediaProvider = (id: string) =>
   request<MediaConfiguration>(`/api/settings/media/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const probeMediaProvider = (id: string) =>
