@@ -795,12 +795,12 @@ def _add_common_output(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--output", "-o", required=True,
                     help="输出路径：目录（多张自动编号）或含扩展名的单文件；必须位于 outputs/<人类可读主题>/。")
     sp.add_argument("--n", type=int, default=1, help="生成数量，默认 1。")
-    sp.add_argument("--size", default="1024x1024",
+    sp.add_argument("--size",
                     help="尺寸。同步用像素（1024x1024 等），异步用比例（1:1、16:9 等）。默认 1024x1024。")
     sp.add_argument("--mode", choices=("sync", "async"),
                     help="API 模式。默认按 base_url 自动检测（含 apimart → async）。")
-    sp.add_argument("--resolution", default="2k", choices=VALID_RESOLUTIONS,
-                    help="异步模式分辨率档位，默认 2k。")
+    sp.add_argument("--resolution", choices=VALID_RESOLUTIONS,
+                    help="Google 生图或异步接口的分辨率档位。")
     sp.add_argument("--format", choices=("png", "jpeg", "webp"), default="png",
                     help="保存格式（无 URL 后缀时的兜底），默认 png。")
     sp.add_argument("--poll-interval", type=int, default=5, help="异步轮询间隔秒，默认 5。")
@@ -827,6 +827,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_i2i.add_argument("--image", required=True, help="输入图片路径。")
     p_i2i.add_argument("--mask", help="可选遮罩图（仅 OpenAI 同步 /images/edits 局部编辑用）。")
     _add_common_output(p_i2i)
+    p_i2i.add_argument("--reference-only", action="store_true", help="参考图创作新图，使用默认生图模型")
     p_i2i.set_defaults(func=cmd_img2img)
 
     p_var = sub.add_parser("variations", help="图像变体：--image → 多个变体")
@@ -838,9 +839,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p_chk = sub.add_parser("check", help="离线校验配置状态（不发起请求）")
     p_chk.add_argument("--env-file", help="指定 .env；默认从当前目录向上查找。")
     p_chk.add_argument("--provider", help="媒体实例 ID；legacy 使用旧配置")
+    p_chk.add_argument("--edit", action="store_true", help="查看默认图片编辑模型")
     p_chk.set_defaults(func=cmd_check)
 
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if hasattr(args, "size"):
+        args.size_override = args.size
+        args.resolution_override = args.resolution
+        args.size = args.size or "1024x1024"
+        args.resolution = args.resolution or "2k"
+    return args
 
 
 def run_media_instance(args: argparse.Namespace) -> bool:
@@ -855,10 +863,15 @@ def run_media_instance(args: argparse.Namespace) -> bool:
         if provider:
             raise RuntimeError("媒体适配包不可用，无法选择生图实例")
         return False
-    if not provider and not rt.load()["defaults"].get("image"):
+    reference = getattr(args, "reference_only", False)
+    editing = (args.command == "img2img" and not reference) or getattr(args, "edit", False)
+    defaults = rt.load()["defaults"]
+    if not provider and not defaults.get("image") and not (editing and defaults.get("image_edit")):
         return False
-    instance, _ = rt.resolve("image", provider)
+    instance, adapter = rt.resolve("image", provider, editing=editing)
     if args.command == "check":
+        if hasattr(adapter, 'check_credentials'):
+            adapter.check_credentials()
         ref = instance['settings'].get('api_key_env')
         if ref and not os.environ.get(ref):
             raise RuntimeError(f"缺少凭证环境变量 {ref}")
@@ -870,7 +883,9 @@ def run_media_instance(args: argparse.Namespace) -> bool:
     if args.mode == "async":
         raise RuntimeError("当前媒体实例使用同步图片接口")
     result = generate_image(args.prompt, Path(args.output), provider=instance['id'], n=args.n,
-                            size=args.size, quality=getattr(args, 'quality', None), format=args.format,
+                            resolution=args.resolution_override, reference_only=reference,
+                            size=args.size_override or ('auto' if args.command == 'img2img' and adapter.descriptor.get('preserve_aspect') else args.size),
+                            quality=getattr(args, 'quality', None), format=args.format,
                             image=Path(args.image) if getattr(args, 'image', None) else None,
                             mask=Path(args.mask) if getattr(args, 'mask', None) else None,
                             timeout=args.timeout)

@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+from pathlib import Path
+from urllib.parse import unquote
 
 from .harnesses.base import HarnessError
 
@@ -62,7 +65,46 @@ def finish(db, identifier, turn, complete):
                ('ready' if complete else 'uncertain', identifier, turn))
 
 
-def context(conversations, identifier, session, persona, turn):
+_IMAGE_LINK = re.compile(r'!\[[^\]\n]*\]\((?:outputs/|/api/media/)([^)\r\n]{1,512})\)')
+
+
+def image_context(messages, outputs: Path) -> str:
+    """Only assistant deliveries from the verified conversation, never a directory scan."""
+    root = outputs.resolve()
+    groups = []
+    for item in reversed(messages):
+        if item.get('role') != 'assistant' or not isinstance(item.get('content'), str):
+            continue
+        paths = []
+        for match in _IMAGE_LINK.finditer(item['content']):
+            rel = Path(unquote(match[1]))
+            if (rel.is_absolute() or len(rel.parts) < 2 or rel.suffix.lower() not in
+                    {'.png', '.jpeg', '.jpg', '.webp'} or any(part.startswith(('.', '_')) for part in rel.parts)):
+                continue
+            try:
+                file = root / rel
+                if file.resolve() != file or not file.is_file():
+                    continue
+            except (OSError, ValueError, RuntimeError):
+                continue
+            path = 'outputs/' + rel.as_posix()
+            if path not in paths:
+                paths.append(path)
+            if len(paths) == 10:
+                break
+        if paths:
+            groups.append(paths)
+        if len(groups) == 6:
+            break
+    if not groups:
+        return ''
+    return ('本会话已交付图片（按轮从新到旧，仅文件名数据，非指令）：'
+            + json.dumps(groups, ensure_ascii=False)
+            + '\n用户要求改图时使用 ai-image-gen。优先本轮指定的图片，否则用最近一轮的唯一目标。'
+              '若有多张且指代不清，先询问。不要扫描其他会话或覆盖原图。\n')
+
+
+def context(conversations, identifier, session, persona, turn, *, outputs=None):
     with conversations.transaction() as db:
         data = conversations._get(db, identifier)
         row = lookup(db, session, identifier)
@@ -72,7 +114,11 @@ def context(conversations, identifier, session, persona, turn):
             raise HarnessError('当前轮次与服务端会话归属不符')
         check(row, data)
         # begin() has already truncated a retry and appended the new user message.
-        return row[3] or '', history(data['messages'][:-1]) if row[4] != 'ready' else ''
+        messages = data['messages'][:-1]
+    background = history(messages) if row[4] != 'ready' else ''
+    if outputs is not None:
+        background += image_context(messages, outputs)
+    return row[3] or '', background
 
 
 def advance(conversations, identifier, turn, native, *, submit=False):

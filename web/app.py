@@ -2408,6 +2408,15 @@ async def api_media_save(req: MediaProviderSaveRequest):
         raise HTTPException(400, str(exc)) from exc
 
 
+@app.delete("/api/settings/media/defaults/image-edit")
+async def api_clear_image_editor():
+    try:
+        _media_runtime().clear_default("image_edit")
+        return await api_media_providers()
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.delete("/api/settings/media/{provider_id}")
 async def api_media_delete(provider_id: str):
     try:
@@ -3949,7 +3958,7 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
         if runtime == 'hermes' and req.conversationId:
             store = _conversations()
             native_id, history = hermes_history.context(
-                store, req.conversationId, sk, req.persona, turn_id)
+                store, req.conversationId, sk, req.persona, turn_id, outputs=OUTPUTS_DIR if native_workspace else None)
             if native_workspace:
                 turn_context = history + turn_context
             else:

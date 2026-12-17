@@ -905,7 +905,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
                     <MediaProviders channel="image" onConfigured={setImageAdapterConfigured} builtInBoard={(extra) => renderBoard(mediaRows.image || [], {
                       onRow: (i, p) => updateMediaRow('image', i, p), onPrimary: (i) => setMediaPrimary('image', i), media: true,
                     }, extra, 'image')} />
-                    <div className="foot-note">使用默认生图实例；可在对话中指定模型或要求多模型对比。</div>
+                    <div className="foot-note">新图使用表格中的默认模型，修改已有图片使用上方的改图模型。对话中指定的模型优先。</div>
                   </section>
                 )}
 

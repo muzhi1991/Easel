@@ -1,7 +1,8 @@
 import ProviderRow from './ProviderRow';
+import SettingsSelect from './SettingsSelect';
 import type { ReactNode } from 'react';
 import { useEffect, useState } from 'react';
-import { deleteMediaProvider, fetchMediaProviders, probeMediaProvider, saveMediaProvider } from '../lib/api';
+import { clearImageEditor, deleteMediaProvider, fetchMediaProviders, probeMediaProvider, saveMediaProvider } from '../lib/api';
 import type { MediaConfiguration, MediaProvider, ModelRow } from '../lib/api';
 
 /** Descriptor-driven extension UI: no Qwen fields or endpoint knowledge here. */
@@ -25,7 +26,7 @@ export default function MediaProviders({ channel, builtInRows = [], builtInBoard
   useEffect(() => { setDraft(null); setNote(''); }, [channel]);
   const adapters = config?.adapters.filter((a) => a.channels.includes(channel)) || [];
   const providers = config?.providers.filter((p) => adapters.some((a) => a.id === p.adapter)) || [];
-  useEffect(() => { onConfigured?.(providers.length > 0); }, [config, channel, onConfigured]);
+  useEffect(() => { onConfigured?.(providers.length > 0); }, [providers.length, onConfigured]);
   const selected = adapters.find((a) => a.id === draft?.adapter);
 
   const newDraft = (adapter: string): MediaProvider => ({
@@ -61,8 +62,8 @@ export default function MediaProviders({ channel, builtInRows = [], builtInBoard
             <span className="cell-text" title={adapter?.name}>{adapter?.name || provider.adapter}</span>
             <span className="cell-text" title={String(provider.settings.model || '')}>{String(provider.settings.model || '—')}</span>
             <span className="cell-text">{urls.map(([key, value]) => <div key={key} title={String(value)}>{String(value)}</div>)}</span>
-            <span className="cell-text" title={String(provider.settings.api_key_env || '无需鉴权')}>
-              {provider.settings.api_key_env ? '环境凭证' : '无需'}</span>
+            <span className="cell-text" title={String(provider.settings.api_key_env || adapter?.credential_label || '无需鉴权')}>
+              {provider.settings.api_key_env ? '环境凭证' : adapter?.credential_label || '无需'}</span>
             <button className={`tag ${isDefault ? 'main' : 'backup'}`} disabled={busy || isDefault}
               title={isDefault ? '此通道默认供应商' : '设为此通道默认供应商'}
               onClick={() => void act(() => saveMediaProvider(provider, [channel]))}>{isDefault ? '默认' : '可选'}</button>
@@ -72,7 +73,7 @@ export default function MediaProviders({ channel, builtInRows = [], builtInBoard
                 setDraft({ ...provider, settings: { ...provider.settings } }); setEditing(true); setNote('');
               }}>编辑</button>
               <button className="btn btn-sm" disabled={busy} onClick={() => void probe(provider.id)}>探活</button>
-              {!isDefault && <button className="btn btn-sm" disabled={busy}
+              {!isDefault && config?.defaults.image_edit !== provider.id && <button className="btn btn-sm" disabled={busy}
                 onClick={() => void act(() => deleteMediaProvider(provider.id))}>删除</button>}
             </span>
           </ProviderRow>;
@@ -82,6 +83,20 @@ export default function MediaProviders({ channel, builtInRows = [], builtInBoard
   return (
     <div style={{ marginTop: 16 }}>
       <div className="panel-top">
+        {channel === 'image' && config && <div className="image-editor-picker">
+          <span className="desc">默认改图模型</span>
+          <SettingsSelect label="默认改图模型" disabled={busy || !!draft} value={config.defaults.image_edit || ''}
+            options={[
+              { value: '', label: '跟随默认生图模型' },
+              ...providers.filter((p) => p.settings.supports_edit === true)
+                .map((p) => ({ value: p.id, label: p.name })),
+            ]}
+            onChange={(value) => {
+              const target = providers.find((p) => p.id === value);
+              if (target) void act(() => saveMediaProvider(target, ['image_edit']));
+              else if (!value) void act(clearImageEditor);
+            }} />
+        </div>}
         <span className="spacer" />
         <button className="btn btn-sm" disabled={busy || !adapters.length} onClick={() => {
           setDraft(newDraft(adapters[0].id)); setEditing(false); setNote('');
