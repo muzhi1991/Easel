@@ -1111,9 +1111,9 @@ export function saveModelConfig(channel: string, rows: ModelSaveRow[], expectedP
 export interface ModelChannelRows { rows: ModelRow[] }
 
 export interface ModelChannelsResponse {
-  transport?: 'api' | 'openclaw';
+  transport?: 'api' | 'openclaw' | 'hermes';
   channels: {
-    chat: ModelChannelRows;
+    chat?: ModelChannelRows;
     transcribe: ModelChannelRows;
     image?: ModelChannelRows;
     video?: ModelChannelRows;

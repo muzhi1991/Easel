@@ -74,3 +74,20 @@ test('new custom rows default to reasoning disabled and the OpenAI dialect', () 
   assert.equal(added[0].thinking, false);
   assert.equal(added[0].thinkingFormat, 'openai');
 });
+
+test('Hermes can load media providers without a chat channel', () => {
+  const received = {};
+  const apply = runInNewContext(compile(declarations.get('applyChannels').initializer.getText(parsed)), {
+    useCallback: fn => fn,
+    setChatRows: rows => { received.chat = rows; },
+    setChatPrimary: value => { received.primary = value; },
+    setTransRows: rows => { received.transcribe = rows; },
+    setMediaRows: rows => { received.media = rows; },
+  });
+  apply({ primary: '', channels: { transcribe: { rows: [] }, image: { rows: [row] } } });
+  assert.equal(received.chat.length, 0);
+  assert.equal(received.media.image[0].model, 'reasoner');
+  apply({ primary: 'primary', channels: { transcribe: { rows: [] }, chat: { rows: [row] } } });
+  assert.equal(received.chat[0].model, 'reasoner');
+  assert.equal(received.primary, 'primary');
+});
