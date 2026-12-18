@@ -158,11 +158,13 @@ class MediaRuntime:
             from .yue2 import YuE2Adapter
             from .codex_image import CodexImageAdapter
             from .image import OpenAIImageAdapter
+            from .cliproxy_image import CLIProxyImageAdapter
             from .gemini_image import GeminiImageAdapter
             adapters = {
                 "codex-image": CodexImageAdapter(agent_runtime, proxy_env),
                 "openai-image": OpenAIImageAdapter(),
                 "gemini-image": GeminiImageAdapter(),
+                "cliproxy-nano-banana": CLIProxyImageAdapter(),
                 "qwen-asr-aligner": QwenAdapter(),
                 "openai-transcription": OpenAITranscriptionAdapter(),
                 "h3-video": H3Adapter(),

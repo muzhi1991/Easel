@@ -800,7 +800,7 @@ def _add_common_output(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--mode", choices=("sync", "async"),
                     help="API 模式。默认按 base_url 自动检测（含 apimart → async）。")
     sp.add_argument("--resolution", choices=VALID_RESOLUTIONS,
-                    help="Google 生图或异步接口的分辨率档位。")
+                    help="Nano Banana 或异步接口的分辨率档位。")
     sp.add_argument("--format", choices=("png", "jpeg", "webp"), default="png",
                     help="保存格式（无 URL 后缀时的兜底），默认 png。")
     sp.add_argument("--poll-interval", type=int, default=5, help="异步轮询间隔秒，默认 5。")
@@ -882,9 +882,12 @@ def run_media_instance(args: argparse.Namespace) -> bool:
         raise RuntimeError("媒体实例不使用 variations 接口；请用 img2img 并明确改图指令")
     if args.mode == "async":
         raise RuntimeError("当前媒体实例使用同步图片接口")
+    default_size = adapter.descriptor.get('default_size', args.size)
+    if args.command == 'img2img' and adapter.descriptor.get('preserve_aspect'):
+        default_size = 'auto'
     result = generate_image(args.prompt, Path(args.output), provider=instance['id'], n=args.n,
                             resolution=args.resolution_override, reference_only=reference,
-                            size=args.size_override or ('auto' if args.command == 'img2img' and adapter.descriptor.get('preserve_aspect') else args.size),
+                            size=args.size_override or default_size,
                             quality=getattr(args, 'quality', None), format=args.format,
                             image=Path(args.image) if getattr(args, 'image', None) else None,
                             mask=Path(args.mask) if getattr(args, 'mask', None) else None,

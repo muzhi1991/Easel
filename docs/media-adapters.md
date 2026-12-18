@@ -557,3 +557,11 @@ Chrome实查设置→配音：内网Qwen和Fish同一列表，Qwen为默认、Fi
 - 选用 `gemini-image` 时，Google 收到用户提示词和一张去除元数据的参考图。锁定 Google 官方 API 地址，不能通过设置页更改目标地址。单次一张，默认跟随原图比例，分辨率默认 1K，可配置或通过 `--resolution` 指定 1k、2k、4k。不能使用 mask 或 quality。文案需要核对，模型可能重绘其他细节。
 - 凭证取自专用的 `GEMINI_IMAGE_API_KEY`，或本机 `~/.config/hermes/gemini-image.env`（0600，仅此变量，单行 KEY=VALUE，无引号）。本机 Hermes 各 profile 通过 `secrets.command` 启用只读取该文件的命令。新增 profile 需单独配置这个来源。共享凭证不会更改 Hermes 原生生图提供商。密钥轮换后重新启动使用环境变量的进程。不要把文件内容复制进媒体配置、项目或对话。
 - 验收先探活两个模型，再用无隐私海报实测新图、修改文字、继续改色。检查每轮实际供应商、分辨率、文案及旧版本。只同步本次修改的两个生图技能和电商脚本，构建前端并在空闲时重启 Web。
+
+### CLIProxy Nano Banana 3
+
+在生图表添加 `cliproxy-nano-banana`，填写含 `/v1` 的网关地址和专用凭证环境变量名（`EASEL_MEDIA_*`），模型选 `nano-banana-3`。保留生图默认，在「默认改图模型」选新实例。先备份本机媒体配置，用 `ai_image.py check --edit` 和设置页探活确认。用无隐私样例验收后可移除旧 Google 实例，其他应用共享的 Google 凭证保持原样。
+
+- 改图走 multipart `/images/edits`，每次发送一张转正、去元数据的 PNG。文生图走 JSON `/images/generations`。两者都发送 `image_size`（默认 1K）和 `response_format=b64_json`，仅在指定构图时发送 `aspect_ratio`。每次一张，不支持 mask 或 quality。
+- 按顺序解码 `data[].b64_json`，取首张可读的静态 PNG、JPEG 或 WebP。忽略响应中的格式和尺寸字段。按 EXIF 转正后记录 `receivedSizes`，等比缩小后按指定文件格式保存，交付尺寸见 `actualSizes`。无有效图片时报错，不重交、不切换供应商。
+- 显式像素尺寸优先作为交付上限，例如 `--size 1536x1024` 可将 2496×1664 缩至 1536×1024。仅传比例或未指定尺寸时，1K、2K、4K 对应长边上限 1024、2048、4096。小图不放大，比例不符不裁切、不拉伸。电商脚本会先将比例转为像素。
