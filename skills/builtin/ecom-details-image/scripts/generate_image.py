@@ -25,7 +25,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('--mask', help='可选编辑遮罩')
     parser.add_argument('--reference-only', action='store_true', help='参考图创作新图，使用默认生图模型')
     parser.add_argument('--size', help='比例或像素尺寸，默认 1:1 → 1024x1024')
-    parser.add_argument('--resolution', choices=ai_image.VALID_RESOLUTIONS, help='Google 或异步接口的分辨率档位')
+    parser.add_argument('--resolution', choices=ai_image.VALID_RESOLUTIONS, help='Nano Banana 或异步接口的分辨率档位')
     parser.add_argument('--quality', help='服务支持的图片质量参数')
     parser.add_argument('--n', type=int, default=1, help='生成张数')
     parser.add_argument('--mode', choices=('sync', 'async'), help='传给统一入口的接口模式')

@@ -1,6 +1,6 @@
 ---
 name: ai-image-gen
-description: "通用 AI 生图：文生图 / 图生图 / 图像变体。当用户说 AI 生图、AI 画图、文生图、图生图、生成图片、生成配图、图像生成、AI 出图、AI 作图、换图、改图、图像编辑、给我画一张、生成一张图 时使用。支持 ChatGPT 订阅、Google Nano Banana，按新图或改图选择对应默认实例。"
+description: "通用 AI 生图：文生图 / 图生图 / 图像变体。当用户说 AI 生图、AI 画图、文生图、图生图、生成图片、生成配图、图像生成、AI 出图、AI 作图、换图、改图、图像编辑、给我画一张、生成一张图 时使用。支持 ChatGPT 订阅、CLIProxy 和 Google Nano Banana，按新图或改图选择对应默认实例。"
 layer: produce
 ---
 
@@ -66,7 +66,7 @@ layer: produce
 
 ### 3. 图生图 / 图像编辑 img2img
 
-Google Nano Banana 每次一张，默认继承原图比例，按需传 `--resolution 1k|2k|4k` 或 `--size 3:4` 指定比例，不传 mask 或 quality。尺寸以实际输出为准。
+Nano Banana 每次一张，编辑默认沿用原图比例，按需传 `--resolution 1k|2k|4k` 或 `--size 3:4` 指定比例，不传 mask 或 quality。CLIProxy 的 `nano-banana-3` 默认 1K，提示词中写明保留画幅。指定像素如 `--size 1536x1024` 时按此边界等比缩小，否则长边上限按档位取 1024、2048 或 4096。不会放大或裁剪。核对 `actualSizes` 和编辑效果。
 
 基于一张输入图 + 指令生成新图（OpenAI 走 `/images/edits` multipart，可选 `--mask` 局部编辑；apimart 把输入图作参考图走生成端点）：
 
