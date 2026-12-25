@@ -43,6 +43,10 @@ async function canUpdate(client) {
   });
 }
 self.addEventListener('message', event => {
+  if (event.data?.type === 'GET_VERSION') {
+    event.ports[0]?.postMessage({ version: VERSION });
+    return;
+  }
   if (event.data?.type !== 'UPDATE') return;
   event.waitUntil((async () => {
     const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true }))

@@ -2,6 +2,26 @@ import { useEffect, useRef, useState } from 'react';
 
 type InstallPrompt = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
 let registration: Promise<ServiceWorkerRegistration> | undefined;
+
+// The URL is always sw.js. Ask each installed worker for its own build hash.
+function workerVersion(worker: ServiceWorker): Promise<string | null> {
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    const finish = (version: unknown) => {
+      clearTimeout(timeout);
+      channel.port1.close();
+      resolve(typeof version === 'string' && version ? version : null);
+    };
+    const timeout = setTimeout(() => finish(null), 2500);
+    channel.port1.onmessage = event => finish(event.data?.version);
+    try {
+      worker.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
 export default function PwaNotice({ busy }: { busy: boolean }) {
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -20,8 +40,12 @@ export default function PwaNotice({ busy }: { busy: boolean }) {
     if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return;
     let disposed = false;
     let cleanup = () => {};
-    const controlled = !!navigator.serviceWorker.controller;
-    const onChange = () => { if (controlled) window.location.reload(); };
+    let controlled = !!navigator.serviceWorker.controller;
+    const onChange = () => {
+      // The initial claim needs no reload, but subsequent upgrades do.
+      if (controlled) window.location.reload();
+      controlled = !!navigator.serviceWorker.controller;
+    };
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === 'CAN_UPDATE') {
         const hasDraft = Array.from(document.querySelectorAll('textarea')).some(el => !!el.value.trim());
@@ -34,17 +58,30 @@ export default function PwaNotice({ busy }: { busy: boolean }) {
     registration ??= navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' });
     void registration.then(reg => {
       if (disposed) return;
-      const checkWaiting = () => { if (!disposed) setWaiting(reg.waiting); };
+      let generation = 0;
+      const checkWaiting = async (candidate = reg.waiting) => {
+        const current = ++generation;
+        const active = reg.active;
+        if (disposed) return;
+        setWaiting(null);
+        setUpdating(false);
+        setNotice('');
+        if (!candidate || !active || active === candidate) return;
+        const [running, pending] = await Promise.all([workerVersion(active), workerVersion(candidate)]);
+        // A newer install or activation may have overtaken the version replies.
+        if (disposed || current !== generation || candidate.state !== 'installed' || reg.active !== active) return;
+        // Legacy workers cannot answer. Keep real updates reachable in that case.
+        if (!running || running !== pending) setWaiting(candidate);
+      };
       const found = () => {
         const worker = reg.installing;
         worker?.addEventListener('statechange', () => {
           // During the installed event reg.waiting may not be assigned yet.
-          if (!disposed && worker.state === 'installed' && reg.active) setWaiting(worker);
-          else checkWaiting();
+          void checkWaiting(worker.state === 'installed' ? worker : reg.waiting);
         });
       };
       reg.addEventListener('updatefound', found);
-      checkWaiting();
+      void checkWaiting();
       found();
       const check = () => { if (document.visibilityState === 'visible' && navigator.onLine) void reg.update().catch(() => {}); };
       document.addEventListener('visibilitychange', check);
