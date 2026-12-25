@@ -3,6 +3,7 @@ import type { UploadedFile, ChatQuestion, ThinkingLevel } from './api';
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  timestamp?: number; // Unix milliseconds. Older messages may have no recorded time.
   artifactTitle?: string;
   agentContent?: string; // 仅发给 Agent 的增强消息（如附件路径），不在对话页面展示
   attachments?: UploadedFile[]; // 结构化附件引用；用于历史展示、请求和重试

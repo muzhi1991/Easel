@@ -2,6 +2,11 @@ import type { ChatSession } from './store';
 
 export const historyEnd = (session: ChatSession) => (session.messageStart || 0) + session.messages.length;
 
+// Fetch the last sent message together with its reply. Its local placeholder
+// may have a different clock, and only confirmed messages enter IndexedDB.
+export const nextMessageStart = (session: ChatSession) =>
+  historyEnd(session) - (session.messages.at(-1)?.role === 'user' ? 1 : 0);
+
 /** Metadata refreshes preserve loaded pages; an epoch change invalidates them. */
 export function mergeSessionSummary(current: ChatSession | undefined, summary: ChatSession): ChatSession {
   if (current?.source === 'server' && (current.revision || 0) > (summary.revision || 0)) return current;
@@ -27,10 +32,13 @@ export function mergeMessagePage(current: ChatSession, page: ChatSession, mode: 
   }
   if (!current.historyLoaded || current.historyEpoch !== page.historyEpoch) return current;
   if (mode === 'older' && historyEnd(page) !== (current.messageStart || 0)) return current;
-  if (mode === 'newer' && page.messageStart !== historyEnd(current)) return current;
+  const replaceLast = mode === 'newer' && page.messageStart === historyEnd(current) - 1 &&
+    current.messages.at(-1)?.role === 'user' && page.messages[0]?.role === 'user';
+  if (mode === 'newer' && !replaceLast && page.messageStart !== historyEnd(current)) return current;
   const { messages: _messages, messageStart: _start, ...summary } = page;
   const metadata = (page.revision || 0) >= (current.revision || 0) && !current.optimistic ? summary : {};
   return { ...current, ...metadata, historyLoaded: true,
     messageStart: mode === 'older' ? page.messageStart : current.messageStart,
-    messages: mode === 'older' ? [...page.messages, ...current.messages] : [...current.messages, ...page.messages] };
+    messages: mode === 'older' ? [...page.messages, ...current.messages]
+      : [...(replaceLast ? current.messages.slice(0, -1) : current.messages), ...page.messages] };
 }

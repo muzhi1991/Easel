@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright
 
 def check(browser, url, mobile):
     context = browser.new_context(viewport={"width": 390 if mobile else 1440, "height": 844 if mobile else 900},
-                                  is_mobile=mobile, has_touch=mobile)
+                                  is_mobile=mobile, has_touch=mobile, timezone_id="Asia/Shanghai")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -56,8 +56,8 @@ def check(browser, url, mobile):
                 session['historyEpoch'] += 1
             text = "Retried reply." if retry is not None else "Streaming reply. " * 300
             session["messages"].extend([
-                {"role": "user", "content": payload["message"]},
-                {"role": "assistant", "content": text},
+                {"role": "user", "content": payload["message"], "timestamp": 1609459200000},
+                {"role": "assistant", "content": text, "timestamp": 1609459260000},
             ])
             session["revision"] += 2
             route.fulfill(content_type="text/event-stream", body=f"event: token\ndata: {json.dumps(text)}\n\nevent: done\ndata: {{}}\n\n")
@@ -82,6 +82,7 @@ def check(browser, url, mobile):
     assert scroller.evaluate(bottom) < 12, f"opening conversation: distance={scroller.evaluate(bottom)}, top={scroller.evaluate('el => el.scrollTop')}"
     assert page.locator('[data-message-index]').count() == 50, 'initial load must be one page'
     assert page.locator('[data-message-index]').first.get_attribute('data-message-index') == '73'
+    assert not page.locator('.msg-time').count(), 'legacy messages must not invent timestamps'
 
     # Retry indexes must refer to the full history, not the 50-item viewport.
     page.get_by_title('重新生成', exact=True).click()
@@ -89,6 +90,9 @@ def check(browser, url, mobile):
     page.get_by_title('停止生成', exact=True).wait_for(state='hidden')
     assert sent_turns[-1]['truncateAt'] == 121
     assert len(session['messages']) == 123
+    page.locator('.message-row.assistant time').wait_for()
+    assert page.locator('.message-row.user time').inner_text() == '2021-01-01 08:00'
+    assert page.locator('.message-row.assistant time').inner_text() == '2021-01-01 08:01'
 
     def scroll_up():
         box = scroller.bounding_box()
@@ -160,6 +164,8 @@ def check(browser, url, mobile):
     page.locator("textarea").fill("Test streaming scroll")
     page.get_by_title("发送", exact=True).click()
     page.get_by_title("停止生成", exact=True).wait_for()
+    assert page.locator(".message-row.user").last.locator("time").count() == 1
+    assert not page.locator(".message-row.assistant").last.locator("time").count()
     page.wait_for_timeout(150)
     assert scroller.evaluate(bottom) < 12, "sending from history should follow the new turn"
     scroll_up()

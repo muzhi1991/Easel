@@ -84,6 +84,16 @@ test('older and appended pages are contiguous, deduplicated, and keep absolute o
   assert.equal(history.mergeMessagePage(appended, next, 'newer'), appended);
 });
 
+test('the server timestamp replaces the provisional send time without duplicating the user bubble', () => {
+  const current = { ...session(), messageStart: 50, messages: [{ role: 'user', timestamp: 100 }] };
+  assert.equal(history.nextMessageStart(current), 50);
+  const page = { ...current, messages: [{ role: 'user', timestamp: 200 }, { role: 'assistant', timestamp: 300 }] };
+  const merged = history.mergeMessagePage(current, page, 'newer');
+  assert.deepEqual(plain(merged.messages), page.messages);
+  assert.equal(history.nextMessageStart(merged), 52);
+  assert.equal(history.mergeMessagePage(merged, page, 'newer'), merged);
+});
+
 test('retry invalidates cached history, and stale pages cannot resurrect it', () => {
   const current = session();
   const retried = { ...summary(current), revision: 3, historyEpoch: 1 };

@@ -65,7 +65,7 @@ def test_edit_retry_truncates_only_at_matching_version_and_user_message(store):
     with pytest.raises(Conflict):
         store.begin(original['id'], 1, 'bad', {'role': 'user', 'content': 'new'}, '', 1)
     retried = store.begin(original['id'], 1, 'retry', {'role': 'user', 'content': 'new'}, '', 0)
-    assert retried['messages'] == [{'role': 'user', 'content': 'new'}]
+    assert retried['messages'] == [{'role': 'user', 'content': 'new', 'timestamp': int(retried['turnStarted'] * 1000)}]
     with pytest.raises(Conflict):
         store.patch(original['id'], retried['revision'], {'persona': 'other'})
 
@@ -103,6 +103,12 @@ def test_separate_clients_share_create_metadata_import_and_delete(api):
     assert other.get('/api/conversations').json() == []
 
 
+def test_import_preserves_message_times_without_inventing_legacy_dates(api):
+    messages = [{'role': 'user', 'content': 'old'}, {'role': 'assistant', 'content': 'reply', 'timestamp': 1761286330123}]
+    assert api.post('/api/conversations/import', json=[conversation(messages=messages)]).status_code == 200
+    assert api.get('/api/conversations/shared_old').json()['messages'] == messages
+
+
 def test_supervisor_saves_without_consuming_browser_stream(api, monkeypatch):
     api.post('/api/conversations', json=conversation(persona='saved persona', thinking='medium'))
     monkeypatch.setattr(web, '_chat_backend', lambda _: 'api')
@@ -126,9 +132,11 @@ def test_supervisor_saves_without_consuming_browser_stream(api, monkeypatch):
         await asyncio.gather(*list(web._BG_TASKS))
     asyncio.run(scenario())
     saved = api.get('/api/conversations/shared_old').json()
-    assert seen == [([{'role': 'user', 'content': 'visible text', 'agentContent': 'agent text'}],
+    sent, received = (msg['timestamp'] for msg in saved['messages'])
+    assert 10**12 < sent <= received
+    assert seen == [([{'role': 'user', 'content': 'visible text', 'agentContent': 'agent text', 'timestamp': sent}],
                      'saved persona', 'medium', 'old')]
-    assert saved['messages'][-1] == {'role': 'assistant', 'content': 'durable answer',
+    assert saved['messages'][-1] == {'role': 'assistant', 'content': 'durable answer', 'timestamp': received,
                                      'thinking': 'analysis', 'activity': '⏳ 已收到…\nworking'}
     assert 'pendingTurnId' not in saved
     assert saved['revision'] == 3

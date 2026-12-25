@@ -874,6 +874,14 @@ textarea.field { resize: vertical; min-height: 90px; }
   .artifact-stage { padding: 10px; }
   .artifact-arrow { width: 32px; height: 32px; }
 }
+.msg-footer {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; max-width: 100%;
+}
+.msg-col.user .msg-footer { justify-content: flex-end; }
+.msg-time {
+  font-size: 11px; line-height: 1.5; font-variant-numeric: tabular-nums;
+  color: var(--text-secondary); white-space: nowrap;
+}
 .msg-actions {
   display: flex; gap: 2px; padding: 1px 2px;
   opacity: 0; transition: opacity 0.14s var(--ease);

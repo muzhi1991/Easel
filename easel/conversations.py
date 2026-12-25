@@ -178,9 +178,9 @@ class Conversations:
                 data['historyEpoch'] = data.get('historyEpoch', 0) + 1
             if not data['messages'] and not data.get('titleLocked', True):
                 data['title'] = title or data['title']
-            data['messages'].append(message)
-            data['pendingTurnId'] = turn_id
             data['turnStarted'] = time.time()
+            data['messages'].append({**message, 'timestamp': int(data['turnStarted'] * 1000)})
+            data['pendingTurnId'] = turn_id
             db.execute('INSERT INTO turns VALUES (?, ?)', (turn_id, identifier))
             return self._put(db, data)
 
@@ -193,7 +193,7 @@ class Conversations:
                 message = {**message, 'artifactTitle': artifact_title}
                 if not data.get('titleLocked', True):
                     data['title'] = artifact_title
-            data['messages'].append(message)
+            data['messages'].append({**message, 'timestamp': int(time.time() * 1000)})
             hermes_history.finish(db, identifier, turn_id, context_complete)
             if context_complete:
                 data.pop('contextPending', None)

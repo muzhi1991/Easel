@@ -39,7 +39,7 @@ import { transferSharedSession, loadSharedSessions, getSharedSession, ensureShar
 import { readCachedSummaries, readCachedHistory } from './lib/historyCache';
 import PwaNotice from './components/PwaNotice';
 
-import { historyEnd, mergeSessionSummary, mergeMessagePage } from './lib/sessionHistory';
+import { historyEnd, mergeSessionSummary, mergeMessagePage, nextMessageStart } from './lib/sessionHistory';
 
 const SELECTED_PERSONA_KEY = 'easel_tab_persona';
 const ONBOARDING_SEEN_KEY = 'easel_onboarding_seen';
@@ -315,13 +315,14 @@ export default function App() {
     if (older && (!current.historyLoaded || !current.messageStart)) return;
     if (!older && (current.optimistic || streamCtl.current[id] || historyBusy.current.has(id))) return;
     if (!older && current.historyLoaded && historyEnd(current) >= (current.messageCount || 0)) return;
-    const mode = older ? 'older' : current.historyLoaded && current.messages.length ? 'newer' : 'latest';
+    const nextStart = nextMessageStart(current);
+    const mode = older ? 'older' : current.historyLoaded && current.messages.length && nextStart > 0 ? 'newer' : 'latest';
     messageRequests.current.add(id);
     setMessageLoading((p) => ({ ...p, [id]: true }));
     setMessageErrors((p) => ({ ...p, [id]: '' }));
     try {
       const page = await getSharedSession(id, mode === 'latest' ? {} : {
-        ...(older ? { before: current.messageStart } : { after: historyEnd(current) - 1 }),
+        ...(older ? { before: current.messageStart } : { after: nextStart - 1 }),
         epoch: current.historyEpoch,
       });
       setSessions((prev) => prev.map((s) => s.id === id ? mergeMessagePage(s, page, mode) : s));
@@ -428,10 +429,11 @@ export default function App() {
       void refreshShared(sessionId).catch(reportHistoryError);
       return;
     }
+    const received = { ...msg, timestamp: Date.now() };
     setSessions((prev) => {
       const next = prev.map((s) =>
         s.id === sessionId
-          ? { ...s, messages: [...s.messages, msg], sessionKey: sessionKey || s.sessionKey, pendingTurnId: undefined }
+          ? { ...s, messages: [...s.messages, received], sessionKey: sessionKey || s.sessionKey, pendingTurnId: undefined }
           : s);
       saveSessions(next);
       return next;
@@ -736,7 +738,7 @@ export default function App() {
         ...(cur.source === 'server' ? { optimistic: true, messageCount: start + base.length + 1,
           historyEpoch: (cur.historyEpoch || 0) + (truncateAt == null ? 0 : 1) } : {}),
         messages: [...base, {
-        role: 'user', content: visible,
+        role: 'user', content: visible, timestamp: Date.now(),
         ...(attachments.length ? { attachments } : {}),
         ...(legacyAgentText && legacyAgentText !== visible ? { agentContent: legacyAgentText } : {}),
       }] };
