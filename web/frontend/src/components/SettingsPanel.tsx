@@ -1,4 +1,5 @@
 import ProviderRow from './ProviderRow';
+import ChatNotifications from './ChatNotifications';
 import ThinkingSelect from './ThinkingSelect';
 import { Children, useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -958,6 +959,7 @@ export default function SettingsPanel({ onClose, banner = '' }: Props) {
 
             {sec === 'more' && (
               <section className="st-sec active">
+                <ChatNotifications />
                 <div className="panel-top">
                   <span className={`pill ${proxyCfg?.proxy ? 'ok' : 'off'}`}><span className="dot" />
                     {proxyCfg?.proxy ? '代理已配置' : '代理未配置'}</span>

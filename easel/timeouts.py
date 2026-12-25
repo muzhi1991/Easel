@@ -38,6 +38,7 @@ TIMEOUT_LOCAL_AGENT_CONFIG = 25  # 本机 Agent 插件发现、登录检查、�
 TIMEOUT_LOCAL_AGENT_INSTALL = 300  # 官方 Codex 插件首次安装及实例登记
 
 TIMEOUT_CHAT_MEDIA = 10  # 对话结束后读取本轮媒体引用；不重新调用模型
+TIMEOUT_WEB_PUSH = 10    # 推送失败不重发，不阻塞对话流
 
 TIMEOUT_GATEWAY_CHECK = 5  # Web 运行时检查专用网关的间隔
 TIMEOUT_GATEWAY_PROBE = 3  # 专用网关 HTTP 健康探测
