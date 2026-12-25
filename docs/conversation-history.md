@@ -60,4 +60,4 @@ Service Worker 只缓存当前版本的 HTML、打包 JS/CSS、应用图标和 m
 .venv/bin/python tests/frontend/pwa_history_browser.py --url http://127.0.0.1:5179/
 ```
 
-该测试会临时替换本地构建产物 `sw.js` 的版本并在结束时恢复；只用于测试服务器，不要对运行中的生产目录执行。
+更新测试在独立的本机临时端口提供不同版本的 `sw.js`，不写入构建目录。请使用本机测试服务器和模拟业务 API。
