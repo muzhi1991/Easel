@@ -23,6 +23,31 @@ interface MessageBubbleProps {
   actions?: BubbleActions;
 }
 
+function MessageTime({ timestamp }: { timestamp?: number }) {
+  if (typeof timestamp !== 'number') return null;
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return null;
+  const today = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const year = date.getFullYear() === today.getFullYear() ? '' : `${date.getFullYear()}-`;
+  const day = date.toDateString() === today.toDateString() ? '' : `${year}${pad(date.getMonth() + 1)}-${pad(date.getDate())} `;
+  return <time className="msg-time" dateTime={date.toISOString()} title={date.toLocaleString()}>
+    {day}{pad(date.getHours())}:{pad(date.getMinutes())}
+  </time>;
+}
+
+function MessageFooter({ actions, timestamp, role }: { actions?: BubbleActions } & Pick<ChatMessage, 'timestamp' | 'role'>) {
+  if (!actions && timestamp == null) return null;
+  const time = <MessageTime timestamp={timestamp} />;
+  return (
+    <div className="msg-footer">
+      {role === 'assistant' && time}
+      {actions && <ActionBar actions={actions} />}
+      {role === 'user' && time}
+    </div>
+  );
+}
+
 function ActionBar({ actions }: { actions: BubbleActions }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
@@ -66,7 +91,7 @@ export default function MessageBubble({ message, isStreaming, thinking, activity
             {message.content.trim() && <div>{message.content}</div>}
             {attachments.length > 0 && <MessageAttachments files={attachments} />}
           </div>
-          {actions && <ActionBar actions={actions} />}
+          <MessageFooter actions={actions} timestamp={message.timestamp} role={message.role} />
         </div>
       </div>
     );
@@ -130,7 +155,7 @@ export default function MessageBubble({ message, isStreaming, thinking, activity
           )}
           {isStreaming && <span className="streaming-cursor" />}
         </div>
-        {actions && !isStreaming && <ActionBar actions={actions} />}
+        {!isStreaming && <MessageFooter actions={actions} timestamp={message.timestamp} role={message.role} />}
       </div>
     </div>
   );

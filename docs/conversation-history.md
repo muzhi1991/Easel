@@ -34,6 +34,10 @@ node --test tests/frontend/chatRefresh.test.mjs
 
 部署必须同时更新后端与前端：旧前端依赖列表中的 messages，不能仅重启后端。按 [Fork 维护流程](fork-maintenance.md) 构建和重启 Web；已有浏览器标签页随后刷新。升级前备份 SQLite 会话库，不删除旧正文或用户配置。
 
+## 消息时间
+
+共享对话在服务端接收提问和保存完整回复时分别记录 `timestamp`（Unix 毫秒）。流式回复结束后显示时间。浏览器按设备本地时区显示，当天显示时分，跨日加月日，跨年加年份。旧消息没有时间记录时留空，导入和转移会话保留原有时间。
+
 ## 浏览器持久缓存与 PWA
 
 生产构建支持 PWA：通过可信 HTTPS（本机开发也可以用 localhost）访问一次并完成资源缓存后，可安装并离线打开应用。Chrome/Edge 在满足安装条件时提供“安装 Easel”按钮；iPhone/iPad 使用 Safari 分享菜单的“添加到主屏幕”。普通局域网 HTTP 仍支持会话持久缓存，但不启用 Service Worker，也不保证断网时能重新打开页面。
@@ -56,4 +60,4 @@ Service Worker 只缓存当前版本的 HTML、打包 JS/CSS、应用图标和 m
 .venv/bin/python tests/frontend/pwa_history_browser.py --url http://127.0.0.1:5179/
 ```
 
-该测试会临时替换本地构建产物 `sw.js` 的版本并在结束时恢复；只用于测试服务器，不要对运行中的生产目录执行。
+更新测试在独立的本机临时端口提供不同版本的 `sw.js`，不写入构建目录。请使用本机测试服务器和模拟业务 API。

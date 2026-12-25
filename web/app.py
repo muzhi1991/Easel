@@ -3311,6 +3311,7 @@ def _conversation_call(method, *args, **kwargs):
 class ConversationMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str
+    timestamp: int | None = Field(default=None, ge=0, le=8640000000000000)
     agentContent: str | None = None
     attachments: list[AttachmentRef] | None = None
     thinking: str | None = None

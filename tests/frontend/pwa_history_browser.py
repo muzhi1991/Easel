@@ -242,10 +242,28 @@ process.stdout.write(JSON.stringify(out));"""
     print('native IndexedDB races/epoch/deletion/quota: PASS')
 
 
-def update_check(browser, url):
-    # Change only the built worker version, then restore it; app assets remain identical.
-    worker = ROOT / 'web/frontend/dist/sw.js'
-    original = worker.read_text()
+def update_check(browser):
+    # Serve variants from memory. Never rewrite a live dist or let a same-second
+    # Last-Modified timestamp mask a script change with a 304 response.
+    dist = ROOT / 'web/frontend/dist'
+    original = script = (dist / 'sw.js').read_bytes()
+
+    class Handler(SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(dist), **kwargs)
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if self.path != '/sw.js':
+                return super().do_GET()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/javascript')
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            self.wfile.write(script)
+
     busy_other = False
     context = browser.new_context()
     context.add_init_script("localStorage.setItem('easel_onboarding_seen','1')")
@@ -265,6 +283,9 @@ def update_check(browser, url):
     context.route('**/api/**', api)
     page = context.new_page()
     other = context.new_page()
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{server.server_port}/'
     try:
         for tab in [page, other]:
             tab.goto(url, wait_until='domcontentloaded')
@@ -273,7 +294,7 @@ def update_check(browser, url):
         old_caches = page.evaluate('caches.keys()')
         # Force a second installation without changing the shell version.
         # Neither updatefound nor reopening a page with reg.waiting should prompt.
-        worker.write_text(original + '\n// same build, different script bytes\n')
+        script = original + b'\n// same build, different script bytes\n'
         page.evaluate('navigator.serviceWorker.getRegistration().then(reg => reg.update()).then(() => true)')
         waiting = 'navigator.serviceWorker.getRegistration().then(r => !!r.waiting)'
         page.wait_for_function(waiting)
@@ -288,7 +309,7 @@ def update_check(browser, url):
 
         # A draft in another tab must block an update initiated in this tab.
         other.evaluate("document.body.insertAdjacentHTML('beforeend', '<textarea id=update-draft>unfinished draft</textarea>')")
-        worker.write_text(original.replace("const VERSION = '", "const VERSION = 'update-test-"))
+        script = original.replace(b"const VERSION = '", b"const VERSION = 'update-test-")
         page.evaluate('navigator.serviceWorker.getRegistration().then(reg => reg.update()).then(() => true)')
         page.get_by_role('button', name='更新并刷新').wait_for()
         page.get_by_role('button', name='更新并刷新').click()
@@ -316,7 +337,8 @@ def update_check(browser, url):
         assert other.locator('#update-draft').count() == 0
         assert page.evaluate('navigator.serviceWorker.controller.state') == 'activated'
     finally:
-        worker.write_text(original)
+        server.shutdown()
+        server.server_close()
         context.close()
     print('PWA staged update / cross-tab draft protection / cache cleanup: PASS')
 
@@ -332,5 +354,5 @@ if __name__ == '__main__':
         app_check(browser, args.url, False)
         app_check(browser, args.url, True)
         if args.browser == 'chromium':
-            update_check(browser, args.url)
+            update_check(browser)
         browser.close()
