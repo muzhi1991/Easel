@@ -271,6 +271,20 @@ def update_check(browser, url):
             tab.evaluate('navigator.serviceWorker.ready.then(() => true)')
             tab.wait_for_function('!!navigator.serviceWorker.controller')
         old_caches = page.evaluate('caches.keys()')
+        # Force a second installation without changing the shell version.
+        # Neither updatefound nor reopening a page with reg.waiting should prompt.
+        worker.write_text(original + '\n// same build, different script bytes\n')
+        page.evaluate('navigator.serviceWorker.getRegistration().then(reg => reg.update()).then(() => true)')
+        page.wait_for_function('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+        other.reload(wait_until='domcontentloaded')
+        other.wait_for_function('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+        # Wait beyond the version query timeout so a missing reply cannot pass.
+        page.wait_for_timeout(3000)
+        for tab in [page, other]:
+            assert not tab.get_by_text('新版本已准备好。').count(), 'same build prompted for an update'
+            assert tab.evaluate('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+            assert tab.evaluate('caches.keys()') == old_caches
+
         # A draft in another tab must block an update initiated in this tab.
         other.evaluate("document.body.insertAdjacentHTML('beforeend', '<textarea id=update-draft>unfinished draft</textarea>')")
         worker.write_text(original.replace("const VERSION = '", "const VERSION = 'update-test-"))
