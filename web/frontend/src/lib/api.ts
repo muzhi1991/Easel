@@ -7,6 +7,25 @@ function getBasePath(): string {
 }
 
 const BASE = getBasePath();
+export const fetchPushKey = () => request<{ key: string }>('/api/push/public-key');
+
+// Only the initiating POST needs this capability. Never persist it in chat data.
+export async function currentPushSubscription() {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted' ||
+      !('serviceWorker' in navigator)) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const lookup = navigator.serviceWorker.getRegistration().then(reg => reg?.pushManager?.getSubscription());
+    const subscription = await Promise.race([lookup, new Promise<undefined>(resolve => {
+      timer = setTimeout(() => resolve(undefined), 1500);
+    })]);
+    return subscription?.toJSON();
+  } catch {
+    return undefined; // Notification availability must never prevent sending.
+  } finally {
+    clearTimeout(timer);
+  }
+}
 // Shared UI IDs are namespaced; imports retain the original Agent / inbox identity.
 export const agentSessionId = (id: string): string => id.startsWith('shared_') ? id.slice(7) : id;
 export interface SharedTurn {
@@ -803,6 +822,7 @@ export function streamChat(
   sharedTurn?: SharedTurn,
   onSubmitted?: (replay: boolean) => void,
   onQuestionClosed?: (q: ChatQuestionClosed) => void,
+  pushForTurn?: () => Promise<PushSubscriptionJSON | undefined>,
 ): AbortController {
   const controller = new AbortController();
   let lastEventId = 0;
@@ -912,13 +932,14 @@ export function streamChat(
     const started = Date.now();
     let first = !resumeOnly;
     try {
+      const pushSubscription = first && pushForTurn ? await pushForTurn() : undefined;
       while (!controller.signal.aborted) {
         connection = new AbortController();
         try {
           const res = first
             ? await fetch(`${BASE}/api/chat/stream`, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ message, persona: persona || undefined, sessionId: agentSessionId(sessionId), turnId, attachments, thinking, ...sharedTurn }),
+                body: JSON.stringify({ message, persona: persona || undefined, sessionId: agentSessionId(sessionId), turnId, attachments, thinking, ...sharedTurn, pushSubscription }),
                 signal: connection.signal,
               })
             : await fetch(`${BASE}/api/chat/jobs/${encodeURIComponent(turnId || '')}/stream?after=${lastEventId}`, {

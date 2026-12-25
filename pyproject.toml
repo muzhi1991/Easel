@@ -28,6 +28,7 @@ dependencies = [
     # 只用到 load_pem_private_key + Ed25519.sign（长期稳定 API），上界放宽避免与新版冲突
     "websocket-client>=1.7,<2",
     "cryptography>=42",
+    "pywebpush>=2.5,<3",       # Web Push for completed chat turns
 ]
 
 [project.scripts]

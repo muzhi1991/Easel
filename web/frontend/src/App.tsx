@@ -19,7 +19,7 @@ import BreakdownPage from './components/BreakdownPage';
 import SubNav from './components/SubNav';
 import OnboardingWizard from './components/OnboardingWizard';
 import SettingsPanel from './components/SettingsPanel';
-import { fetchStatus, fetchPersonas, streamChat, fetchLastTurn, stopChat } from './lib/api';
+import { fetchStatus, fetchPersonas, streamChat, fetchLastTurn, stopChat, currentPushSubscription } from './lib/api';
 import type { PersonaItem, UploadedFile, ChatQuestion } from './lib/api';
 import { availablePersona, parsePersonas } from './lib/personas';
 import { questionStatus } from './lib/api';
@@ -626,6 +626,7 @@ export default function App() {
         resolve(true);
       },
       (closed) => closeQuestion(sessionId, closed),
+      currentPushSubscription,
     );
   }), [finalizeStream, closeQuestion, receiveQuestion, streamActivity, streamRecovery]);
 
@@ -903,6 +904,39 @@ export default function App() {
     }
     setCurrentPage('chat');
   }, [sessions]);
+
+  // A push click can focus a running window or launch a fresh PWA.
+  const [notificationSession, setNotificationSession] = useState('');
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'OPEN_CHAT') setNotificationSession(event.data.session);
+    };
+    const onHash = () => {
+      const match = window.location.hash.match(/^#\/chat\/([A-Za-z0-9_-]+)$/);
+      if (!match) return;
+      setNotificationSession(match[1]);
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    };
+    onHash();
+    window.addEventListener('hashchange', onHash);
+    navigator.serviceWorker?.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      navigator.serviceWorker?.removeEventListener('message', onMessage);
+    };
+  }, []);
+  useEffect(() => {
+    if (!notificationSession || !historyReady) return;
+    const target = sessions.find(s => s.id === notificationSession);
+    if (!target && !historyVerified) return;
+    setNotificationSession('');
+    if (!target) return;
+    if (activeSessionId !== target.id && (document.querySelector('.composer-attachments') ||
+        Array.from(document.querySelectorAll('textarea')).some(el => el.value.trim())) &&
+        !window.confirm('当前有未发送的内容，仍要切换到通知中的对话吗？')) return;
+    setSettingsOpen(false);
+    handleSessionSelect(target.id);
+  }, [notificationSession, historyReady, historyVerified, sessions, activeSessionId, handleSessionSelect]);
 
   const handleSessionDelete = useCallback(async (id: string) => {
     if (!window.confirm('确定删除这条对话？')) return;

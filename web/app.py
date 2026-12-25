@@ -61,7 +61,7 @@ from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mod
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
 from easel.instance import data_root
-from easel import account_scope, hermes_history
+from easel import account_scope, hermes_history, web_push
 from easel.conversations import Conversations, Conflict as ConversationConflict, Missing as ConversationMissing
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
 
@@ -627,6 +627,7 @@ for _spec in SKILL_API_REQUIREMENTS.values():
             _ENV_ALLOWLIST.update(_key.get("aliases", []))
 
 ENV_FILE = data_root(PROJECT_ROOT) / ".env"
+_PUSH_TASKS: set[asyncio.Task] = set()
 _HARNESS_LOOP = None
 _PLACEHOLDER_RE = re.compile(r"replace_me|your[-_]?api[-_]?key|xxx|^\.{3}$|^<.*>$", re.I)
 
@@ -654,6 +655,8 @@ async def _lifespan(_app: FastAPI):
         task.cancel()
     if tasks:
         await asyncio.gather(*tasks, return_exceptions=True)
+    if _PUSH_TASKS:
+        await asyncio.gather(*list(_PUSH_TASKS), return_exceptions=True)
     from easel.harnesses.rpc import close_sessions
     await _CODEX_LOGIN.close()
     await close_sessions()
@@ -3474,7 +3477,17 @@ def api_conversation_delete(identifier: str, revision: int):
     return {"ok": True}
 
 
+@app.get("/api/push/public-key")
+def api_push_public_key():
+    try:
+        web_push.subject(ENV_FILE.parent)
+        return JSONResponse({'key': web_push.public_key(ENV_FILE.parent)}, headers={'Cache-Control': 'no-store'})
+    except (ValueError, OSError):
+        raise HTTPException(503, "请检查服务端 HTTPS 地址和推送密钥配置") from None
+
+
 class ChatRequest(BaseModel):
+    pushSubscription: web_push.Subscription | None = Field(default=None, exclude=True, repr=False)
     conversationId: str | None = None
     revision: int | None = Field(default=None, ge=1)
     displayMessage: str | None = None
@@ -4420,6 +4433,10 @@ async def api_chat_stream(req: ChatRequest):
     记下该文件尾偏移，仅按 HTTP 响应的 runId 读取本轮 thinking delta。
     CLI 无可信 runId，使用它自己的 stdout 最终输出，不读取共享事件内容。
     """
+    # A subscription belongs only to this POST. Never forward it to an agent.
+    subscription = req.pushSubscription
+    if subscription:
+        req = req.model_copy(update={'pushSubscription': None})
     # 每轮末尾追加「先查技能库」提醒，抗长对话指令衰减（对用户不可见）
     if req.conversationId:
         shared = _conversation_call("get", req.conversationId)
@@ -5110,6 +5127,12 @@ async def api_chat_stream(req: ChatRequest):
                 finish_shared(req.sessionId)
             finally:
                 _NAMING_TURNS.pop(naming_token, None)
+                if subscription:
+                    # One completion per accepted turn, independent of SSE reconnects.
+                    push = asyncio.create_task(web_push.notify(
+                        ENV_FILE.parent, subscription, req.conversationId or req.sessionId, req.turnId))
+                    _PUSH_TASKS.add(push)
+                    push.add_done_callback(_PUSH_TASKS.discard)
 
     task = asyncio.create_task(supervised_shared_turn(), name=_chat_task_name(req.turnId))
     _BG_TASKS.add(task)

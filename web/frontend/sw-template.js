@@ -5,6 +5,34 @@ const ROOT = self.registration.scope;
 const PREFIX = `easel-shell:${ROOT}:`;
 const CACHE = PREFIX + VERSION;
 const URLS = FILES.map(path => new URL(path, ROOT).href);
+const validSession = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,256}$/.test(id);
+
+self.addEventListener('push', event => {
+  const data = event.data?.json();
+  if (data?.type !== 'chat-complete') return;
+  event.waitUntil(self.registration.showNotification('Easel · 本轮对话已结束', {
+    body: '轻点查看结果', icon: new URL('app-icon.png?v=lime-1', ROOT).href,
+    tag: 'chat-' + data.turn, data: { session: data.session },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const session = event.notification.data?.session;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window' });
+    const app = windows.find(client => {
+      const url = new URL(client.url);
+      return url.origin + url.pathname === ROOT || url.origin + url.pathname === ROOT + 'index.html';
+    });
+    if (app) {
+      await app.focus();
+      if (validSession(session)) app.postMessage({ type: 'OPEN_CHAT', session });
+    } else {
+      await self.clients.openWindow(validSession(session) ? ROOT + '#/chat/' + session : ROOT);
+    }
+  })());
+});
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(URLS)));
 });

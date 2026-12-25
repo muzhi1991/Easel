@@ -100,3 +100,4 @@ reports/
 
 # Local installation → private instance
 /.easel-workspace
+/.web-push/
