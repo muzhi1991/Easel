@@ -40,8 +40,12 @@ export default function PwaNotice({ busy }: { busy: boolean }) {
     if (!import.meta.env.PROD || !window.isSecureContext || !('serviceWorker' in navigator)) return;
     let disposed = false;
     let cleanup = () => {};
-    const controlled = !!navigator.serviceWorker.controller;
-    const onChange = () => { if (controlled) window.location.reload(); };
+    let controlled = !!navigator.serviceWorker.controller;
+    const onChange = () => {
+      // The initial claim needs no reload, but subsequent upgrades do.
+      if (controlled) window.location.reload();
+      controlled = !!navigator.serviceWorker.controller;
+    };
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === 'CAN_UPDATE') {
         const hasDraft = Array.from(document.querySelectorAll('textarea')).some(el => !!el.value.trim());

@@ -275,14 +275,15 @@ def update_check(browser, url):
         # Neither updatefound nor reopening a page with reg.waiting should prompt.
         worker.write_text(original + '\n// same build, different script bytes\n')
         page.evaluate('navigator.serviceWorker.getRegistration().then(reg => reg.update()).then(() => true)')
-        page.wait_for_function('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+        waiting = 'navigator.serviceWorker.getRegistration().then(r => !!r.waiting)'
+        page.wait_for_function(waiting)
         other.reload(wait_until='domcontentloaded')
-        other.wait_for_function('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+        other.wait_for_function(waiting)
         # Wait beyond the version query timeout so a missing reply cannot pass.
         page.wait_for_timeout(3000)
         for tab in [page, other]:
             assert not tab.get_by_text('新版本已准备好。').count(), 'same build prompted for an update'
-            assert tab.evaluate('navigator.serviceWorker.getRegistration().then(r => !!r.waiting)')
+            assert tab.evaluate(waiting)
             assert tab.evaluate('caches.keys()') == old_caches
 
         # A draft in another tab must block an update initiated in this tab.
@@ -305,7 +306,11 @@ def update_check(browser, url):
         busy_other = False
         other.evaluate("window.dispatchEvent(new Event('focus'))")
         other.get_by_role('button', name='更新并刷新').wait_for()
+        for tab in [page, other]:
+            tab.evaluate('window.beforeUpgrade = true')
         page.get_by_role('button', name='更新并刷新').click()
+        for tab in [page, other]:
+            tab.wait_for_function('!window.beforeUpgrade && !!navigator.serviceWorker.controller', timeout=6000)
         page.wait_for_function("!document.body.textContent.includes('新版本已准备好')")
         page.wait_for_function("caches.keys().then(keys => keys.length === 1 && keys[0].includes('update-test-'))")
         assert other.locator('#update-draft').count() == 0
