@@ -51,7 +51,8 @@ def test_snapshot_uses_full_history_and_stays_separate(store):
 
 def test_general_mode_and_snapshot_limits(store):
     store.create(dict(id='shared_long', title='long', created=0,
-                      messages=[dict(role='user', content='字' * 5000)] * 30), importing=True)
+                      messages=[dict(role='user', content='字' * 5000),
+                                dict(role='assistant', content='答')] * 30), importing=True)
     side = store.derive('shared_long', 'all', revision=1)
     assert side['persona'] is None
     items = side['seedSnapshot']['items']
@@ -99,7 +100,9 @@ def test_atomic_subset_retry_and_transfer(store):
         begin(5, [second], 'busy')
     store.finish('shared_main', 'send', dict(role='assistant', content='reply'))
     retried = begin(6, [second], 'retry', 150)
-    assert retried['messages'][-1]['agentContent'] == sent['agentContent']
+    rebuilt = retried['messages'][-1]
+    assert rebuilt['injectedFrom'] == sent['injectedFrom']
+    assert rebuilt['agentContent'] == sent['agentContent'].removesuffix('actual') + 'visible'
     assert retried['pendingInjections'] == queue[1:]
     store.finish('shared_main', 'retry', dict(role='assistant', content='retry'))
     for session in (store.transfer('shared_main', 8, None, copy=True), store.transfer(side['id'], 1, 'target')):

@@ -276,7 +276,8 @@ def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, mo
     asyncio.run(scenario())
 
 
-def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch):
+@pytest.mark.parametrize('lose_done', [False, True])
+def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch, lose_done):
     import sys
     from easel.harnesses.hermes import HermesAdapter
     from easel.harnesses.rpc import close_sessions
@@ -286,6 +287,16 @@ def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch):
     command = (sys.executable, str(fixture), 'hermes', '--fake-mode=hermes-tool-only')
     monkeypatch.setattr(HermesAdapter, 'launch_command', lambda self: command)
     monkeypatch.setattr(web, 'ENV_FILE', tmp_path / '.env')
+    snapshot = web._turn_file('web:first')
+    if lose_done:
+        replace = web.os.replace
+
+        def fail_final_snapshot(src, dst):
+            if Path(dst) == snapshot and json.loads(Path(src).read_text())['status'] == 'done':
+                raise OSError('snapshot write failed')
+            return replace(src, dst)
+
+        monkeypatch.setattr(web.os, 'replace', fail_final_snapshot)
 
     async def chat(turn):
         return await web.api_chat(web.ChatRequest(
@@ -295,6 +306,9 @@ def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch):
     async def scenario():
         try:
             assert (await chat('tools'))['response'] == ''
+            assert (await web.api_chat_job_status('tools'))['state'] == 'succeeded'
+            saved = json.loads(snapshot.read_text())
+            assert saved['turn_id'] == 'tools' and saved['status'] == ('running' if lose_done else 'done')
             answer = legacy.get('shared_first')['messages'][-1]
             assert 'prepare draft' in answer['activity']
             assert not answer['content'] and not answer.get('incomplete')
@@ -305,6 +319,24 @@ def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch):
             await close_sessions()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('runtime', ['hermes', 'codex', 'openclaw'])
+def test_migration_background_uses_only_completed_turns(legacy, runtime):
+    messages = [dict(role='user', content='keep prompt'), dict(role='assistant', content='keep reply')]
+    for fields in [dict(incomplete=True), dict(recoveredTurnId='crash'), dict(content='   ')]:
+        messages.extend([dict(role='user', content='omit prompt'),
+                         {'role': 'assistant', 'content': 'omit reply', **fields}])
+    source = legacy.create(dict(id='shared_broken', title='old', created=1, messages=messages), importing=True)
+    moved = legacy.transfer(source['id'], 1, None)
+    running = legacy.begin(moved['id'], 1, 'current', dict(role='user', content='current'), '',
+                           hermes=runtime == 'hermes')
+    if runtime == 'hermes':
+        _, background = hermes_history.context(legacy, moved['id'], moved['agentSessionId'], None, 'current')
+    else:
+        background = web._shared_background(running, runtime)
+    assert 'keep prompt' in background and 'keep reply' in background
+    assert 'omit' not in background and 'current' not in background
 
 
 def test_side_registration_and_history_rebuild(legacy, tmp_path):

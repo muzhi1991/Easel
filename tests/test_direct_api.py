@@ -657,7 +657,9 @@ def test_injected_retry_dispatch_uses_committed_text_and_validated_attachments(s
 
     old = submit('original', 'visible', 'old', 'old-command',
                  consumeInjectionIds=[queue['pendingInjections'][0]['id']])
-    assert submit('retry', 'visible', 'old', 'untrusted', truncateAt=0) == old
+    retried = submit('retry', 'visible', 'old', 'untrusted', truncateAt=0)
+    assert retried.endswith('visible') and 'untrusted' not in retried and 'old-command' not in retried
+    assert retried == old.removesuffix('old-command') + 'visible'
     changed = submit('replacefile', 'visible', 'new', old, truncateAt=0)
     assert changed.endswith('visible') and 'old-command' not in str(calls[-1]) and 'old.txt' not in str(calls[-1])
     assert submit('edit', 'cancel', 'new', old, truncateAt=0).endswith('cancel')
@@ -928,6 +930,58 @@ def _old_transfer(db, copy, original, first=()):
 
 
 @pytest.mark.parametrize('copy', [True, False])
+def test_hidden_only_transfer_retry_rolls_back_before_dispatch(sandbox, calls, copy):
+    db = web._conversations()
+    target = _old_transfer(db, copy, [dict(role='user', content='', agentContent='hidden-source'),
+                                      dict(role='assistant', content='keep answer')])
+    before = db.get(target['id'])
+    response = send(sandbox, target, 'empty', 'hidden-source', displayMessage='', truncateAt=0, status=409)
+    assert response.json()['detail'] == '原消息缺少可重试的可见内容或附件'
+    assert not calls and db.get(target['id']) == before
+    assert 'pendingTurnId' not in db.get(target['id'])
+    with db.transaction() as conn:
+        assert not conn.execute("SELECT 1 FROM turns WHERE id='empty'").fetchone()
+    send(sandbox, target, 'next')
+    assert len(calls) == 1 and 'hidden-source' not in str(calls)
+
+
+@pytest.mark.parametrize('copy', [True, False])
+def test_completed_transfer_visible_retry_does_not_restore_source_command(sandbox, calls, copy):
+    db = web._conversations()
+    target = _old_transfer(db, copy, [dict(role='user', content='visible', agentContent='hidden-source'),
+                                      dict(role='assistant', content='old answer')],
+                           [dict(role='user', content='after transfer'), dict(role='assistant', content='reply')])
+    send(sandbox, target, 'retry', 'visible', truncateAt=0)
+    assert calls[0][1:] == [dict(role='user', content='visible')]
+    assert 'agentContent' not in db.get(target['id'])['messages'][0]
+
+
+def test_empty_retry_rolls_back_existing_epoch_attachment_grants_and_hermes_registration(sandbox):
+    from easel.conversations import Conflict
+    db = web._conversations()
+    ref = upload(sandbox, 'origin', 'keep.txt', b'keep')
+    original = db.create(dict(id='shared_origin', title='source', created=1, historyEpoch=4, messages=[
+        dict(role='user', content='', agentContent='old'), dict(role='assistant', content='old answer'),
+        dict(role='user', content='keep', attachments=[ref]), dict(role='assistant', content='keep answer'),
+    ]), importing=True)
+    target = db.transfer(original['id'], 1, None, copy=True)
+    assert target['historyEpoch'] == 4 and target['transferredAttachments'] == [ref['path']]
+    with pytest.raises(Conflict, match='原消息缺少可重试的可见内容或附件'):
+        db.begin(target['id'], 1, 'empty', dict(role='user', content='', agentContent='old'), '',
+                 truncate_at=0, hermes=True)
+    assert db.get(target['id']) == target
+    with db.transaction() as conn:
+        assert not conn.execute('SELECT 1 FROM hermes_sessions WHERE conversation=?', (target['id'],)).fetchone()
+
+
+def test_explicit_matching_legacy_agent_text_survives_ordinary_retry(sandbox, calls):
+    target = web._conversations().create(dict(id='shared_ordinary', created=1, title='ordinary'))
+    send(sandbox, target, 'first', 'explicit-command', displayMessage='visible')
+    send(sandbox, target, 'retry', 'explicit-command', displayMessage='visible', truncateAt=0)
+    assert calls[0][1:] == calls[1][1:] == [dict(role='user', content='explicit-command')]
+
+
+@pytest.mark.parametrize('copy', [True, False])
 def test_pending_800b253_transfer_retry_uses_visible_text_only(sandbox, calls, copy):
     db = web._conversations()
     target = _old_transfer(db, copy, [dict(role='user', content='visible', agentContent='hidden_source'),
@@ -969,7 +1023,8 @@ def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, 
     target = db.transfer(source['id'], 3, 'target', copy=True)
     assert target['transferredAttachments'] == [ref['path']]
     assert all('transferredAttachments' not in view for view in (db.list()[0], db.page(target['id'])))
-    send(sandbox, target, 'retry', 'visible', attachments=[ref], truncateAt=0)
+    duplicate_slash = {**ref, 'path': ref['path'].replace('/', '//')}
+    send(sandbox, target, 'retry', 'visible', attachments=[duplicate_slash], truncateAt=0)
     assert 'retry-private' in str(calls[-1]) and 'hidden' not in str(calls[-1][1:])
     assert db.get(target['id'])['transferredAttachments'] == [ref['path']]
     send(sandbox, target, 'next')
@@ -978,6 +1033,27 @@ def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, 
     assert 'transferredAttachments' not in db.get(target['id'])
     send(sandbox, target, 'denied', attachments=[ref], status=403)
     assert len(calls) == 4
+
+
+@pytest.mark.parametrize('has_first_answer', [True, False])
+@pytest.mark.parametrize('extra_answer', [True, False])
+def test_replay_never_moves_a_reply_across_user_turns(sandbox, calls, has_first_answer, extra_answer):
+    db = web._conversations()
+    first = [dict(role='user', content='A')]
+    if has_first_answer:
+        first.append(dict(role='assistant', content='replyA'))
+    second = dict(role='user', content='B')
+    replies = [dict(role='assistant', content='replyB')]
+    if extra_answer:
+        replies.append(dict(role='assistant', content='moreB'))
+    raw = [*first, second, dict(role='assistant', content='  '), *replies]
+    target = db.create(dict(id='shared_grouped', created=1, title='title', messages=raw), importing=True)
+    side = db.derive(target['id'], 'all', revision=1)
+    kept = first if has_first_answer else []
+    assert side['seedSnapshot']['items'] == [*kept, second, *replies]
+    send(sandbox, target, 'continue')
+    merged = '\n\n'.join(row['content'] for row in replies)
+    assert calls[0][1:-1] == [*kept, second, dict(role='assistant', content=merged)]
 
 
 def test_all_history_views_skip_recovered_blank_and_pending_turns(sandbox, calls):

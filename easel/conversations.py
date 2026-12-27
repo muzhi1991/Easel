@@ -31,26 +31,33 @@ def attachment_id(scope: str, path: str) -> str:
     return hashlib.sha256(f"{scope}\0{path}".encode("utf-8")).hexdigest()[:24]
 
 
-def completed_messages(messages, *, pending_turn_id=None):
-    """Select replayable history without changing the transcript or its indices."""
-    result = []
+def completed_turns(messages, *, pending_turn_id=None):
+    """A new user always closes the previous turn, even if it had no usable replies."""
+    user, replies = None, []
     for i, message in enumerate(messages):
-        if pending_turn_id and i == len(messages) - 1 and message['role'] == 'user':
-            break
-        if message['role'] == 'assistant' and (
-                message.get('incomplete') or message.get('recoveredTurnId') or not (message.get('content') or '').strip()):
-            if i and messages[i - 1]['role'] == 'user':
-                result.pop()
-            continue
-        result.append(message)
-    return result
+        if message['role'] == 'user':
+            if replies:
+                yield user, replies
+            if pending_turn_id and i == len(messages) - 1:
+                return
+            user, replies = message, []
+        elif (user is not None and message['role'] == 'assistant' and not message.get('incomplete')
+              and not message.get('recoveredTurnId') and (message.get('content') or '').strip()):
+            replies.append(message)
+    if replies:
+        yield user, replies
+
+
+def completed_messages(messages, *, pending_turn_id=None):
+    return [row for user, replies in completed_turns(messages, pending_turn_id=pending_turn_id)
+            for row in (user, *replies)]
 
 
 def _prune_transferred_attachments(data):
     paths = data.pop('transferredAttachments', None)
     if not paths:
         return
-    refs = {(a.get('id'), a['path']) for m in data['messages'] if m['role'] == 'user'
+    refs = {(a.get('id'), Path(a['path']).as_posix()) for m in data['messages'] if m['role'] == 'user'
             for a in m.get('attachments') or []}
     # Stored permissions are paths. Each path determines its only valid ID.
     kept = [path for path in paths if (attachment_id(path.split('/')[1], path), path) in refs]
@@ -107,6 +114,9 @@ class Conversations:
         # summary rebuild or transfer. The next ordinary write drops it on disk.
         data.pop('truncatedAttachments', None)
         data.pop('truncatedAttachmentsOverflow', None)
+        # Older transfers stored the raw spelling, including duplicate slashes.
+        if paths := data.get('transferredAttachments'):
+            data['transferredAttachments'] = sorted({Path(path).as_posix() for path in paths})
         return data
 
     @staticmethod
@@ -351,7 +361,7 @@ class Conversations:
                 message.pop('agentContent', None)
                 if message['role'] == 'user':
                     for ref in message.get('attachments') or []:
-                        path = ref['path']
+                        path = Path(ref['path']).as_posix()
                         if path.startswith(own) or path in inherited:
                             allowed.add(path)
             if allowed:
@@ -405,26 +415,29 @@ class Conversations:
                 original = data['messages'][truncate_at]
                 unchanged = (original['content'] == message['content'] and
                              (original.get('attachments') or []) == (message.get('attachments') or []))
-                if not unchanged and not message['content'].strip() and not message.get('attachments'):
-                    raise Conflict('修改后的消息不能为空')
                 if truncate_at < data.get('transferCount', 0):
                     # Legacy transfers retained hidden prompts. Even a matching
                     # retry payload may have copied one from the previous profile.
                     message = {k: v for k, v in message.items() if k not in ('agentContent', 'injectedFrom')}
-                elif unchanged and original.get('agentContent'):
-                    message = original
                 elif original.get('injectedFrom'):
-                    # An edited resend may still carry the old hidden prompt from a stale client.
+                    # Rebuild from confirmed data, never from a cached execution prompt.
                     message = self._with_conclusions(message, original['injectedFrom'], message['content'])
-                elif original.get('agentContent') and message.get('agentContent') == original['agentContent']:
+                elif not unchanged and original.get('agentContent') and message.get('agentContent') == original['agentContent']:
                     message = {k: v for k, v in message.items() if k != 'agentContent'}
+            elif consume_injection_ids:
+                taken = self._take_injections(data, consume_injection_ids)
+                message = self._with_conclusions(message, taken, message.get('agentContent', message['content']))
+
+            # Validate what will actually be dispatched before committing a retry
+            # suffix or claiming the pending turn. Legacy transfers can strip all text.
+            if not (message['content'].strip() or message.get('attachments') or
+                    (message.get('agentContent') or '').strip()):
+                raise Conflict('原消息缺少可重试的可见内容或附件')
+            if truncate_at is not None:
                 if 'transferCount' in data:
                     data['transferCount'] = min(truncate_at, data['transferCount'])
                 data['messages'] = data['messages'][:truncate_at]
                 data['historyEpoch'] = data.get('historyEpoch', 0) + 1
-            elif consume_injection_ids:
-                taken = self._take_injections(data, consume_injection_ids)
-                message = self._with_conclusions(message, taken, message.get('agentContent', message['content']))
             if not data['messages'] and not data.get('titleLocked', True):
                 data['title'] = title or data['title']
             data['turnStarted'] = time.time()

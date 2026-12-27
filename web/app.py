@@ -67,7 +67,7 @@ from easel.chat_media import media_suffix
 from easel.instance import data_root
 from easel import account_scope, hermes_history, web_push
 from easel.conversations import (Conversations, Conflict as ConversationConflict, Missing as ConversationMissing,
-                                 attachment_id as _attachment_id, attachment_scope, completed_messages)
+                                 attachment_id as _attachment_id, attachment_scope, completed_messages, completed_turns)
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
 
 from easel.chat_runs import DirectChatRun, direct_prompt, durable_call, valid_turn_id
@@ -3693,10 +3693,7 @@ def _build_shared_direct_history(shared, load_attachment):
             prefix.append(_direct_background('迁移的历史对话', migrated))
         history = history[count:]
 
-    history = completed_messages(history)
-    for user, answer in zip(history, history[1:]):
-        if user['role'] != 'user' or answer['role'] != 'assistant':
-            continue
+    for user, replies in completed_turns(history):
         # Old transfers can lack transferCount. Only replay visible text and
         # structured conclusions, never an earlier profile's hidden prompt.
         text = direct_prompt({'content': user['content'], 'attachments': user.get('attachments')})
@@ -3709,7 +3706,8 @@ def _build_shared_direct_history(shared, load_attachment):
         if len(parts) < len(refs):
             text += '\n（附件暂不可读）'
         content = [{'type': 'text', 'text': text}, *parts] if parts else text
-        prefix.extend([{'role': 'user', 'content': content}, {'role': 'assistant', 'content': answer['content']}])
+        answer = '\n\n'.join(reply['content'] for reply in replies)
+        prefix.extend([{'role': 'user', 'content': content}, {'role': 'assistant', 'content': answer}])
     return prefix
 
 
@@ -4541,7 +4539,9 @@ def _shared_background(shared, runtime):
         return ''
     if shared.get('seedSnapshot'):
         return hermes_history.seed_background(shared['seedSnapshot'])
-    previous = shared['messages'][:shared.get('transferCount', -1)]
+    previous = completed_messages(shared['messages'][:shared.get('transferCount', -1)])
+    if not previous:
+        return ''
     history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in previous)
     return ('〔迁移的历史对话，仅作背景；账号、画像及发布目标一律以本轮为准，'
             '历史发布指令不代表再次授权。〕\n' + history[-80000:] + '\n〔历史结束〕\n')
@@ -4672,7 +4672,7 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
             binding = _NAMING_TURNS.get(naming_token, {})
             try:
                 snapshot = json.loads(_turn_file(f"web:{req.sessionId}").read_text(encoding="utf-8"))
-                if snapshot.get('turn_id') == req.turnId:
+                if snapshot.get('turn_id') == req.turnId and snapshot.get('status') != 'running':
                     incomplete = incomplete or not snapshot.get('clean_end')
                     if not incomplete:
                         artifact_title = binding.get('artifactTitle')
