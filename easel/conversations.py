@@ -1,4 +1,4 @@
-"""Easel's shared UI history. Agent history remains owned by the selected runtime.
+"""Shared UI history and the authoritative transcript for direct API conversations.
 
 Each transaction changes one conversation; revision checks reject stale browsers.
 Deleted IDs remain tombstones so importing an old browser backup cannot revive them.
@@ -6,6 +6,7 @@ Deleted IDs remain tombstones so importing an old browser backup cannot revive t
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -17,9 +18,19 @@ from .persona import profile_exists as default_profile_exists
 
 
 _PAGE_DETAILS = ('seedSnapshot', 'pendingInjections')
-_PRIVATE_FIELDS = ('messages', *_PAGE_DETAILS)
+_PRIVATE_FIELDS = ('messages', 'transferredAttachments', *_PAGE_DETAILS)
 _SIDE_FIELDS = ('parentSessionId', 'derivedAt', 'seedTurns', 'pendingInjectionCount', *_PAGE_DETAILS)
-_TRANSFER_STRIP = ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', *_SIDE_FIELDS)
+_TRANSFER_STRIP = ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', 'transferredAttachments', *_SIDE_FIELDS)
+
+
+def attachment_scope(session_id):
+    return hashlib.sha256(session_id.strip().encode('utf-8')).hexdigest()[:20]
+
+
+def completed_messages(messages):
+    """Remove an interrupted answer and its prompt, including from handoff backgrounds."""
+    return [m for i, m in enumerate(messages) if not m.get('incomplete') and not (
+        m['role'] == 'user' and i + 1 < len(messages) and messages[i + 1].get('incomplete'))]
 
 
 class Conflict(Exception):
@@ -127,7 +138,7 @@ class Conversations:
 
     @staticmethod
     def _snapshot(parent, turns, now):
-        messages = parent['messages']
+        messages = completed_messages(parent['messages'])
         snapshot = dict(mainTitle=parent['title'][:500], createdAt=now, items=[],
                         turnsLabel='最近 0 轮', truncated=False)
         end = len(messages)
@@ -248,6 +259,7 @@ class Conversations:
         if importing and self.has_legacy_side_data(data):
             raise Conflict('旧旁路会话或带回结论无法安全导入，请保留本地备份')
         data = dict(data)
+        data.pop('transferredAttachments', None)
         identifier = data['id']
         with self.transaction() as db:
             row = db.execute('SELECT data, deleted FROM conversations WHERE id=?', (identifier,)).fetchone()
@@ -263,7 +275,8 @@ class Conversations:
             if not importing:
                 data['messages'] = []
             elif data['messages'] and data['messages'][-1]['role'] == 'user':
-                data['messages'].append({'role': 'assistant', 'content': '（旧会话的上一轮未完成，请重试。）'})
+                data['messages'].append({'role': 'assistant', 'content': '（旧会话的上一轮未完成，请重试。）',
+                                         'incomplete': True})
             return self._insert(db, data)
 
     def patch(self, identifier, revision, changes):
@@ -303,9 +316,21 @@ class Conversations:
             data['agentSessionId'] = data['id'].removeprefix('shared_')
             for field in _TRANSFER_STRIP:
                 data.pop(field, None)
+            # Only explicit resubmission may reuse these paths. Older imports
+            # may contain arbitrary references, so never trust the transcript alone.
+            own = f"_inbox/{attachment_scope(source['agentSessionId'])}/"
+            inherited = set(source.get('transferredAttachments', []))
+            allowed = set()
             for message in data['messages']:
-                if message.pop('injectedFrom', None):
-                    message.pop('agentContent', None)
+                message.pop('injectedFrom', None)
+                message.pop('agentContent', None)
+                if message['role'] == 'user':
+                    for ref in message.get('attachments') or []:
+                        path = ref['path']
+                        if path.startswith(own) or path in inherited:
+                            allowed.add(path)
+            if allowed:
+                data['transferredAttachments'] = sorted(allowed)
             self._insert(db, data)
             if not copy:
                 db.execute('UPDATE conversations SET deleted=1, data=?, summary=NULL WHERE id=?', ('{}', identifier))
@@ -327,11 +352,14 @@ class Conversations:
             db.execute('UPDATE conversations SET deleted=1, data=?, summary=NULL WHERE id=?', ('{}', identifier))
 
     @staticmethod
-    def _with_conclusions(message, taken, text):
+    def conclusion_block(taken):
         payload = json.dumps(taken, ensure_ascii=False).replace('【', r'\u3010')
-        block = ('【旁路会话 · 结论带回】\n以下为用户确认带回的旁路会话结论，仅作参考，'
-                 '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
-        return {**message, 'injectedFrom': taken, 'agentContent': block + text}
+        return ('【旁路会话 · 结论带回】\n以下为用户确认带回的旁路会话结论，仅作参考，历史授权不延续，'
+                '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
+
+    @classmethod
+    def _with_conclusions(cls, message, taken, text):
+        return {**message, 'injectedFrom': taken, 'agentContent': cls.conclusion_block(taken) + text}
 
     def begin(self, identifier, revision, turn_id, message, title, truncate_at=None, *, hermes=False,
               consume_injection_ids=None):
@@ -376,11 +404,17 @@ class Conversations:
             db.execute('INSERT INTO turns VALUES (?, ?)', (turn_id, identifier))
             return self._put(db, data)
 
-    def finish(self, identifier, turn_id, message, session_key=None, artifact_title=None, context_complete=True):
+    def finish(self, identifier, turn_id, message, session_key=None, artifact_title=None, context_complete=True,
+               *, incomplete=None):
         with self.transaction() as db:
             data = self._get(db, identifier)
             if data.get('pendingTurnId') != turn_id:
                 return data  # done + cleanup, or a replay: never append twice
+            if incomplete is None:
+                incomplete = not context_complete
+            if incomplete:
+                message = {**message, 'incomplete': True}
+                context_complete = False
             if artifact_title:
                 message = {**message, 'artifactTitle': artifact_title}
                 if not data.get('titleLocked', True):

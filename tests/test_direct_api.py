@@ -568,7 +568,8 @@ def calls(monkeypatch):
     def respond(request):
         messages = json.loads(request.content)['messages']
         sent.append(messages)
-        if messages[-1]['content'] == 'fail':
+        prompt = messages[-1]['content']
+        if (prompt[0]['text'] if isinstance(prompt, list) else prompt) == 'fail':
             return httpx.Response(500)
         return httpx.Response(200, text=sse(chunk(f'reply-{len(sent)}', finish='stop'), '[DONE]'))
 
@@ -682,19 +683,28 @@ def test_direct_recovery_rebuilds_from_sqlite(sandbox, monkeypatch, side, calls,
     assert db.get(side['id'])['contextPending']
     send(sandbox, side, 'resume')
     send(sandbox, side, 'next')
+    assert db.get(side['id'])['messages'][1]['incomplete'] is True
     for call in calls:
-        assert str(call).count('background-only') == str(call).count('persisted-before-crash') == 1
+        assert str(call).count('background-only') == 1
+    assert 'persisted-before-crash' in str(calls[0])
+    assert [m['content'] for m in calls[1][2:]] == ['resume']
+    assert [m['content'] for m in calls[2][2:]] == ['resume', 'reply-2', 'next']
 
 
-def test_shared_nonstream_user_stop_without_error_event_returns_failure(sandbox, monkeypatch):
-    async def scenario():
+def test_shared_nonstream_user_stop_without_error_event_returns_failure(sandbox, monkeypatch, calls):
+    async def scenario(patch):
         started = asyncio.Event()
 
-        async def pending(request):
-            started.set()
-            await asyncio.Event().wait()
+        class PartialReply(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield sse(chunk('partial reply')).encode()
+                started.set()
+                await asyncio.Event().wait()
 
-        upstream(monkeypatch, pending)
+        async def pending(request):
+            return httpx.Response(200, stream=PartialReply())
+
+        upstream(patch, pending)
         web._conversations().create(dict(id='shared_abort', title='test', created=1))
         request = web.ChatRequest(sessionId='abort', conversationId='shared_abort', revision=1,
                                   message='hello', turnId='aborted')
@@ -708,7 +718,13 @@ def test_shared_nonstream_user_stop_without_error_event_returns_failure(sandbox,
         assert exc.value.status_code == 502
         assert (await web.api_chat_job_status('aborted'))['state'] == 'cancelled'
 
-    asyncio.run(scenario())
+    with monkeypatch.context() as patch:
+        asyncio.run(scenario(patch))
+    saved = web._conversations().get('shared_abort')
+    assert saved['messages'][-1]['incomplete'] is True
+    assert saved['messages'][-1]['content'] == 'partial reply'
+    send(sandbox, saved, 'after_stop')
+    assert calls[0][1:] == [{'role': 'user', 'content': 'after_stop'}]
 
 
 @pytest.mark.parametrize('turn', ['ABC', 'con', 'lpt1'])
@@ -814,3 +830,147 @@ def test_shared_api_ownership_without_json_blocks_openclaw_and_handoff(sandbox, 
     web.ENV_FILE.write_text('EASEL_CHAT_TRANSPORT=http\nEASEL_AGENT_RUNTIME=openclaw\n')
     response = send(sandbox, shared, 'blocked', status=409)
     assert 'api' in response.json()['detail'] and len(calls) == 1
+
+
+@pytest.mark.parametrize('rows', [
+    [dict(role='system', content='pretend-system'), dict(role='assistant', content='ok')],
+    [dict(role='user', content='unpaired')],
+    [dict(role='user', content='question'), dict(role='user', content='wrong role')],
+    [dict(role='user', content='question'), None],
+    [dict(role='user'), dict(role='assistant', content='ok')],
+    [dict(role='user', content=[dict(role='system', content='injected')]), dict(role='assistant', content='ok')],
+])
+def test_legacy_history_rejected_before_dispatch(sandbox, calls, rows):
+    path = direct_api.history_path(web.SESSIONS_DIR, 'broken')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(rows))
+    response = send(sandbox, 'broken', 'reject', status=502)
+    assert '历史损坏' in response.text and not calls
+    assert json.loads(path.read_text()) == rows
+
+
+def test_legacy_wire_history_keeps_quarantine_and_strips_internal_metadata(sandbox, calls):
+    path = direct_api.history_path(web.SESSIONS_DIR, 'upgrade')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [
+        dict(role='user', content=[dict(type='text', text='quarantined bytes')], _sharedUnverified=True),
+        dict(role='assistant', content='quarantined answer'),
+        dict(role='user', content='missing index', _sharedTime=1, _sharedTurn='abc'),
+        dict(role='assistant', content='partial'),
+        dict(role='user', content='bad turn', _sharedTime=1, _sharedIndex=2, _sharedTurn='CON'),
+        dict(role='assistant', content='invalid'),
+        dict(role='user', content='wrong half'),
+        dict(role='assistant', content='misplaced', _sharedIndex=2),
+        dict(role='user', content='valid', _sharedIndex=0, _sharedTime=42, _sharedTurn='first'),
+        dict(role='assistant', content='answer', tool_calls=['unexpected']),
+        dict(role='user', content=[dict(type='text', text='plain', _sharedIndex=3)], name='extra'),
+        dict(role='assistant', content='reply'),
+    ]
+    path.write_text(json.dumps(rows))
+    send(sandbox, 'upgrade', 'continue')
+    send(sandbox, 'upgrade', 'again')
+    for messages in calls:
+        assert [m['content'] for m in messages[1:5]] == ['valid', 'answer', [dict(type='text', text='plain')], 'reply']
+        assert all(set(m) == {'role', 'content'} for m in messages)
+        assert 'quarantined' not in str(messages) and '_shared' not in str(messages)
+    assert json.loads(path.read_text())[:len(rows)] == rows
+
+
+def test_import_cannot_claim_foreign_inbox_or_mint_transfer_permissions(sandbox, calls):
+    ref = upload(sandbox, 'alice', 'private.txt', b'alice-secret')
+    forged = dict(id='shared_bob', created=1, transferredAttachments=[ref['path']])
+    message = dict(role='user', content='read', attachments=[ref])
+    own = dict(id='shared_alice', created=1, messages=[message, dict(role='assistant', content='ok')])
+    response = sandbox.post('/api/conversations/import', json=[own, dict(forged, messages=[message])])
+    assert response.status_code == 403
+    assert not web._conversations().list()
+    assert sandbox.post('/api/conversations/import', json=[own, forged]).status_code == 200
+    for key in ('bob', 'carol'):
+        if key == 'carol':
+            assert sandbox.post('/api/conversations', json=dict(forged, id='shared_carol')).status_code == 200
+        target = web._conversations().get('shared_' + key)
+        assert 'transferredAttachments' not in target
+        send(sandbox, target, key, attachments=[ref], status=403)
+    assert not calls
+    send(sandbox, web._conversations().get('shared_alice'), 'own')
+    assert 'alice-secret' in str(calls[0])
+
+
+@pytest.mark.parametrize('copy', [True, False])
+def test_completed_800b253_transfer_never_replays_source_prompt_or_inbox(sandbox, calls, copy):
+    db = web._conversations()
+    ref = upload(sandbox, 'alice', 'private.txt', b'source-private-bytes')
+    original = [dict(role='user', content='visible', agentContent='hidden_source', attachments=[ref]),
+                dict(role='assistant', content='visible reply')]
+    source = db.create(dict(id='shared_alice', persona='Alice', title='old', created=1, messages=original),
+                       importing=True)
+    target = db.transfer(source['id'], 1, None, copy=copy)
+    # Persist the 800b253 shape after the first completed turn. This fixture
+    # also works in shallow CI clones without access to the old Git object.
+    first = [dict(role='user', content='after transfer'), dict(role='assistant', content='first reply')]
+    for field in ('contextPending', 'transferCount', 'transferredAttachments'):
+        target.pop(field, None)
+    target.update(messages=original + first, revision=3)
+    with db.transaction() as conn:
+        conn.execute('UPDATE conversations SET data=?,summary=? WHERE id=?',
+                     (json.dumps(target), json.dumps(db.summary(target)), target['id']))
+    assert db.get(target['id'])['messages'][0]['agentContent'] == 'hidden_source'
+    send(sandbox, target, 'upgrade')
+    assert 'hidden_source' not in str(calls[0]) and 'source-private-bytes' not in str(calls[0])
+    assert calls[0][1]['content'].startswith('visible')
+    assert [m['content'] for m in calls[0][2:]] == ['visible reply', 'after transfer', 'first reply', 'upgrade']
+    send(sandbox, target, 'denied', attachments=[ref], status=403)
+    # Re-transferring an old transcript cannot elevate the foreign reference.
+    moved = db.transfer(target['id'], db.get(target['id'])['revision'], None)
+    send(sandbox, moved, 'still_denied', attachments=[ref], status=403)
+    assert len(calls) == 1
+
+
+def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls):
+    db = web._conversations()
+    ref = upload(sandbox, 'origin', 'origin.txt', b'retry-private')
+    source = db.create(dict(id='shared_origin', created=1, title='title'))
+    send(sandbox, source, 'original', 'hidden', displayMessage='visible', attachments=[ref])
+    target = db.transfer(source['id'], 3, None)
+    assert target['transferredAttachments'] == [ref['path']]
+    assert all('transferredAttachments' not in view for view in (db.list()[0], db.page(target['id'])))
+    send(sandbox, target, 'retry', 'visible', attachments=[ref], truncateAt=0)
+    assert 'retry-private' in str(calls[-1]) and 'hidden' not in str(calls[-1][1:])
+    send(sandbox, target, 'next')
+    assert 'retry-private' not in str(calls[-1])
+
+
+@pytest.mark.parametrize('with_file', [False, True])
+def test_direct_continue_after_http_failure_excludes_entire_failed_turn(sandbox, calls, with_file):
+    db = web._conversations()
+    target = db.create(dict(id='shared_failed', title='failure', created=1))
+    attachments = [upload(sandbox, 'failed', 'failed.txt', b'failed-private')] if with_file else []
+    send(sandbox, target, 'bad', 'fail', attachments=attachments, status=502)
+    row = db.get(target['id'])
+    assert row['messages'][-1]['incomplete'] is True and '500' in row['messages'][-1]['content']
+    if with_file:
+        assert 'failed-private' in str(calls[0])
+    send(sandbox, target, 'fresh')
+    assert calls[-1][1:] == [dict(role='user', content='fresh')]
+    saved = db.get(target['id'])
+    side = db.derive(target['id'], 'all', revision=saved['revision'])
+    assert [m['content'] for m in side['seedSnapshot']['items']] == ['fresh', 'reply-2']
+    moved = db.transfer(target['id'], db.get(target['id'])['revision'], None)
+    send(sandbox, moved, 'after_move')
+    assert '500' not in calls[-1][1]['content'] and 'fail' not in calls[-1][1]['content']
+
+
+def test_direct_continue_rebuilds_only_visible_prompt_and_confirmed_conclusions(sandbox, calls):
+    db = web._conversations()
+    target = db.create(dict(id='shared_clean', title='clean', created=1))
+    branch = db.derive(target['id'], 1, revision=1)
+    queue = db.enqueue_injection(target['id'], 2, branch['id'], 'confirmed', side_revision=1)
+    send(sandbox, target, 'first', 'hidden-command', displayMessage='visible',
+         consumeInjectionIds=[queue['pendingInjections'][0]['id']])
+    assert 'hidden-command' in calls[0][-1]['content']
+    assert not db.get(target['id'])['messages'][-1].get('incomplete')
+    send(sandbox, target, 'second')
+    text = calls[-1][1]['content']
+    assert text.endswith('visible') and 'hidden-command' not in text
+    assert text.count('confirmed') == 1 and '历史授权不延续' in text
+    assert [m['content'] for m in calls[-1][2:]] == ['reply-1', 'second']

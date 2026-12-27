@@ -66,7 +66,8 @@ from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mod
 from easel.chat_media import media_suffix
 from easel.instance import data_root
 from easel import account_scope, hermes_history, web_push
-from easel.conversations import Conversations, Conflict as ConversationConflict, Missing as ConversationMissing
+from easel.conversations import (Conversations, Conflict as ConversationConflict, Missing as ConversationMissing,
+                                 attachment_scope, completed_messages)
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
 
 from easel.chat_runs import DirectChatRun, direct_prompt, durable_call, valid_turn_id
@@ -3369,6 +3370,12 @@ def api_conversation_create(req: ConversationCreate):
 @app.post("/api/conversations/import")
 def api_conversations_import(req: list[ConversationCreate]):
     # Explicit import only. Other clients never call this during normal loading.
+    # Validate the whole batch before writing. Missing files can be restored later.
+    for item in req:
+        scope = _attachment_scope(item.id.removeprefix('shared_'))
+        for message in item.messages:
+            for ref in message.attachments or []:
+                _validate_attachment(ref, scope, must_exist=False)
     results = [_conversation_call("create", item.model_dump(exclude_none=True), importing=True) for item in req]
     return [Conversations.summary(item) if item else None for item in results]
 
@@ -3554,18 +3561,31 @@ def _attachment_scope(session_id: str) -> str:
     value = session_id.strip()
     if not value or len(value) > 256:
         raise HTTPException(400, "无效的会话标识")
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:20]
+    return attachment_scope(value)
 
 
 def _attachment_id(scope: str, path: str) -> str:
     return hashlib.sha256(f"{scope}\0{path}".encode("utf-8")).hexdigest()[:24]
 
 
-def _conversation_attachments(conversation):
-    return {(a['id'], a['path']) for m in conversation['messages'] for a in (m.get('attachments') or [])}
+def _validate_attachment(attachment, scope, *, transferred=(), must_exist=True):
+    rel = Path(attachment.path)
+    if rel.is_absolute() or ".." in rel.parts or len(rel.parts) != 4:
+        raise HTTPException(400, "附件路径无效")
+    normalized = rel.as_posix()
+    if rel.parts[0] != "_inbox" or (rel.parts[1] != scope and normalized not in transferred):
+        raise HTTPException(403, "附件不属于当前会话")
+    if attachment.id != _attachment_id(rel.parts[1], normalized):
+        raise HTTPException(403, "附件标识校验失败")
+    full = _safe_output_target(normalized, must_exist=must_exist)
+    if full != OUTPUTS_DIR.resolve() / rel:
+        raise HTTPException(403, "附件链接超出当前会话范围")
+    if must_exist and not full.is_file():
+        raise HTTPException(404, f"附件不存在：{attachment.name}")
+    return normalized
 
 
-def _attachment_context(req: ChatRequest, *, inherited=None) -> str:
+def _attachment_context(req: ChatRequest) -> str:
     """Validate attachment ownership and build an Agent-only attachment manifest."""
     if not req.attachments:
         return ""
@@ -3573,26 +3593,16 @@ def _attachment_context(req: ChatRequest, *, inherited=None) -> str:
         raise HTTPException(400, "附件必须绑定到会话")
 
     scope = _attachment_scope(req.sessionId)
-    if req.conversationId and inherited is None:
+    transferred = ()
+    if req.conversationId:
         conversation = _conversation_call('get', req.conversationId)
         if conversation['agentSessionId'] != req.sessionId:
             raise HTTPException(403, '附件不属于当前会话')
-        inherited = _conversation_attachments(conversation)
+        transferred = conversation.get('transferredAttachments', ())
     rows: list[str] = []
     seen: set[str] = set()
     for attachment in req.attachments:
-        rel = Path(attachment.path)
-        if rel.is_absolute() or ".." in rel.parts or len(rel.parts) != 4:
-            raise HTTPException(400, "附件路径无效")
-        inherited_attachment = (attachment.id, attachment.path) in (inherited or ())
-        if rel.parts[0] != "_inbox" or (rel.parts[1] != scope and not inherited_attachment):
-            raise HTTPException(403, "附件不属于当前会话")
-        normalized = rel.as_posix()
-        if attachment.id != _attachment_id(rel.parts[1], normalized):
-            raise HTTPException(403, "附件标识校验失败")
-        full = _safe_output_target(normalized)
-        if not full.is_file():
-            raise HTTPException(404, f"附件不存在：{attachment.name}")
+        normalized = _validate_attachment(attachment, scope, transferred=transferred)
         if normalized in seen:
             continue
         seen.add(normalized)
@@ -3651,10 +3661,10 @@ def _codex_images(req: ChatRequest) -> tuple[str, ...]:
     return tuple(dict.fromkeys(images))
 
 
-def _direct_history_attachment(req, inherited, raw):
+def _direct_history_attachment(scope, raw):
     try:
         ref = AttachmentRef(**raw)
-        _attachment_context(req.model_copy(update={'attachments': [ref]}), inherited=inherited)
+        _validate_attachment(ref, scope)  # Automatic replay never inherits another inbox.
         return _direct_attachments([ref])[0]
     except (HTTPException, ValueError, OSError, TypeError):
         return None
@@ -3682,13 +3692,18 @@ def _build_shared_direct_history(shared, load_attachment):
     if snapshot := shared.get('seedSnapshot'):
         prefix.append(_direct_background('主会话交接上下文背景', snapshot['items']))
     elif count := shared.get('transferCount'):
-        prefix.append(_direct_background('迁移的历史对话', history[:count]))
+        prefix.append(_direct_background('迁移的历史对话', completed_messages(history[:count])))
         history = history[count:]
 
     for user, answer in zip(history, history[1:]):
-        if user['role'] != 'user' or answer['role'] != 'assistant' or not answer.get('content', '').strip():
+        if (user['role'] != 'user' or answer['role'] != 'assistant'
+                or answer.get('incomplete') or not answer.get('content', '').strip()):
             continue
-        text = direct_prompt(user)
+        # Old transfers can lack transferCount. Only replay visible text and
+        # structured conclusions, never an earlier profile's hidden prompt.
+        text = direct_prompt({'content': user['content'], 'attachments': user.get('attachments')})
+        if user.get('injectedFrom'):
+            text = Conversations.conclusion_block(user['injectedFrom']) + text
         if not text:
             continue
         refs = user.get('attachments') or []
@@ -4222,9 +4237,9 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
             shared = _conversations().get(req.conversationId)
             if shared['agentSessionId'] != sk or shared.get('pendingTurnId') != turn_id:
                 raise DirectAPIError("共享会话轮次已变更，请刷新后重试")
-            inherited = _conversation_attachments(shared)
+            scope = _attachment_scope(sk)
             direct_options['messages_prefix'] = _build_shared_direct_history(
-                shared, lambda raw: _direct_history_attachment(req, inherited, raw))
+                shared, lambda raw: _direct_history_attachment(scope, raw))
         naming_token = next((token for token, binding in _NAMING_TURNS.items()
                              if binding['id'] == req.conversationId and binding['turn'] == req.turnId), None)
         if naming_token:
@@ -4596,9 +4611,6 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
         content, system = _direct_chat_content(req)
         message = ""
     else:
-        if req.sessionId and (harness_store.binding(SESSIONS_DIR, req.sessionId).get("runtime") == "api"
-                              or history_path(SESSIONS_DIR, req.sessionId).is_file()):
-            raise HTTPException(409, "此会话属于 API 直连，请新建会话使用 OpenClaw")
         if req.conversationId and (req.consumeInjectionIds or req.truncateAt is not None):
             attachment_context = _attachment_context(req)
             if not req.message.strip() and not attachment_context:
@@ -4653,19 +4665,24 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
     def finish_shared(session_key=None):
         if req.conversationId:
             output = dict(shared_output)
+            incomplete = bool(output.get('incomplete') or not output["content"].strip() or
+                              (run.record and run.record.state in ('failed', 'interrupted', 'cancelled', 'unknown')))
             output["content"] = output["content"] or "（无输出）"
             artifact_title = None
             context_complete = False
             binding = _NAMING_TURNS.get(naming_token, {})
             try:
                 snapshot = json.loads(_turn_file(f"web:{req.sessionId}").read_text(encoding="utf-8"))
-                if snapshot.get('turn_id') == req.turnId and snapshot.get('clean_end'):
-                    artifact_title = binding.get('artifactTitle')
-                    context_complete = True
+                if snapshot.get('turn_id') == req.turnId:
+                    incomplete = incomplete or not snapshot.get('clean_end')
+                    if not incomplete:
+                        artifact_title = binding.get('artifactTitle')
+                        context_complete = True
             except (OSError, ValueError):
                 pass
             _conversations().finish(req.conversationId, req.turnId, output, session_key,
-                                    artifact_title=artifact_title, context_complete=context_complete)
+                                    artifact_title=artifact_title, context_complete=context_complete,
+                                    incomplete=incomplete)
 
     # supervisor（跑 openclaw run）与 forward（转发 SSE 给浏览器）之间的事件通道。
     # 关键：run 跑在独立后台任务里，客户端断开只结束 forward，不取消 supervisor →
@@ -4702,6 +4719,7 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
                 elif kind == "activity" and text:
                     shared_output["activity"] += ("\n" if shared_output["activity"] else "") + text
                 elif kind == "error":
+                    shared_output["incomplete"] = True
                     shared_output["content"] += f"\n\nError: {text}"
             event_seq += 1
             data = ({"sessionKey": extra.get("sessionKey")} if kind == "done" else text)
@@ -5275,6 +5293,7 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
         try:
             await supervisor()
         except BaseException:
+            shared_output["incomplete"] = True
             shared_output["content"] += "\n\n（本轮执行中断，请重试。）"
             raise
         finally:
