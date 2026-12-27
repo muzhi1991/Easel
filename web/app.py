@@ -61,7 +61,7 @@ from easel.timeouts import (
 )
 from easel.manual_publish import build_package, publishing_mode
 from easel import remotion_env
-from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mode,
+from easel.direct_api import (DirectAPIError, SharedHistoryContext, SYSTEM_PROMPT, api_config, api_mode,
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
 from easel.instance import data_root
@@ -4174,23 +4174,26 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
         _RUNNING_CHAT[sk] = proc
         emit("activity", "🧠 正在通过 API 思考…")
 
+        def history_context(shared):
+            return SharedHistoryContext(
+                messages=shared['messages'],
+                seed=hermes_history.seed_background(shared.get('seedSnapshot')),
+                truncated_attachments=shared.get('truncatedAttachments', []),
+                truncated_overflow=shared.get('truncatedAttachmentsOverflow', False),
+            )
+
         direct_options = dict(legacy_attachments=lambda row: _legacy_direct_attachments(req, row))
         if req.conversationId:
-            shared = _conversations().get(req.conversationId)
-            direct_options.update(shared_messages=shared['messages'], shared_turn=turn_id,
-                                  retry_messages=retry_messages,
-                                  seed=hermes_history.seed_background(shared.get('seedSnapshot')),
-                                  background=_shared_background(shared, 'api'))
+            shared = _conversations().get(req.conversationId, attachment_positions=True)
+            direct_options.update(shared_context=history_context(shared), shared_turn=turn_id,
+                                  retry_messages=retry_messages, background=_shared_background(shared, 'api'))
         else:
-            # Load only when the old client has inline attachments to check.
-            # A failed shared request cannot persist a quarantine marker.
+            # Only clients with inline history need the SQLite ownership data.
             def load_shared_history():
                 try:
-                    shared = _conversations().get('shared_' + sk)
+                    return history_context(_conversations().get('shared_' + sk, attachment_positions=True))
                 except ConversationMissing:
-                    return [], '', []
-                return (shared['messages'], hermes_history.seed_background(shared.get('seedSnapshot')),
-                        shared.get('truncatedAttachments', []))
+                    return SharedHistoryContext([])
 
             direct_options['load_shared_history'] = load_shared_history
         naming_token = next((token for token, binding in _NAMING_TURNS.items()

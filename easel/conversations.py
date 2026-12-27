@@ -51,7 +51,8 @@ class Conversations:
                 # message blobs. All writes keep the summary in the same commit.
                 db.execute('ALTER TABLE conversations ADD COLUMN summary TEXT')
                 db.execute("UPDATE conversations SET summary = json_set(json_remove(data, '$.messages', "
-                           "'$.seedSnapshot', '$.pendingInjections', '$.truncatedAttachments'), "
+                           "'$.seedSnapshot', '$.pendingInjections', '$.truncatedAttachments', "
+                           "'$.truncatedAttachmentsOverflow'), "
                            "'$.pendingInjectionCount', coalesce(json_array_length(data, '$.pendingInjections'), 0), "
                            "'$.messageCount', json_array_length(data, '$.messages'), "
                            "'$.historyEpoch', coalesce(json_extract(data, '$.historyEpoch'), 0)) WHERE deleted=0")
@@ -69,7 +70,8 @@ class Conversations:
 
     @staticmethod
     def summary(data):
-        excluded = ('messages', 'seedSnapshot', 'pendingInjections', 'truncatedAttachments')
+        excluded = ('messages', 'seedSnapshot', 'pendingInjections',
+                    'truncatedAttachments', 'truncatedAttachmentsOverflow')
         return {**{key: value for key, value in data.items() if key not in excluded},
                 'pendingInjectionCount': len(data.get('pendingInjections', [])),
                 'messageCount': len(data.get('messages', [])), 'historyEpoch': data.get('historyEpoch', 0)}
@@ -86,9 +88,22 @@ class Conversations:
             rows = [json.loads(row[0]) for row in db.execute('SELECT summary FROM conversations WHERE deleted=0')]
         return sorted(rows, key=lambda s: s['created'], reverse=True)
 
-    def get(self, identifier):
+    def get(self, identifier, *, attachment_positions=False):
         with self.transaction() as db:
-            return self._get(db, identifier)
+            data = self._get(db, identifier)
+        # Imports can lack timestamps. Preserve their original deduplicated
+        # view for ordinary callers. Direct history needs every physical slot.
+        records = data.get('truncatedAttachments', [])
+        if not attachment_positions and any(row.get('timestamp') is None for row in records):
+            visible = []
+            for row in records:
+                if row.get('timestamp') is None:
+                    row = {k: v for k, v in row.items() if k not in ('index', 'timestamp')}
+                    if row in visible:
+                        continue
+                visible.append(row)
+            data['truncatedAttachments'] = visible
+        return data
 
     def page(self, identifier, limit=50, before=None, after=None, epoch=None):
         data = self.get(identifier)
@@ -291,7 +306,8 @@ class Conversations:
                     'archived': False, 'contextPending': True, 'transferCount': len(source['messages'])}
             data['agentSessionId'] = data['id'].removeprefix('shared_')
             for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', 'parentSessionId', 'derivedAt',
-                          'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount', 'truncatedAttachments'):
+                          'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount',
+                          'truncatedAttachments', 'truncatedAttachmentsOverflow'):
                 data.pop(field, None)
             for message in data['messages']:
                 if message.pop('injectedFrom', None):
@@ -333,12 +349,14 @@ class Conversations:
             user, answer = messages[i], messages[i + 1]
             if user['role'] != 'user' or not user.get('attachments') or answer['role'] != 'assistant':
                 continue
-            record = dict(prompt=direct_prompt(user), reply=answer['content'], attachments=user['attachments'])
+            record = dict(index=i, timestamp=user.get('timestamp'), prompt=direct_prompt(user),
+                          reply=answer['content'], attachments=user['attachments'])
             if record in records:
                 records.remove(record)
             records.append(record)
             if len(records) > 128:
                 records.pop(0)
+                data['truncatedAttachmentsOverflow'] = True
         if records:
             data['truncatedAttachments'] = records
 

@@ -1,6 +1,7 @@
 """OpenAI-compatible chat without an OpenClaw installation or Gateway."""
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -89,6 +90,14 @@ def _save_history(path, history):
     temporary.replace(path)
 
 
+@dataclass(frozen=True)
+class SharedHistoryContext:
+    messages: list[dict]
+    seed: str = ''
+    truncated_attachments: list[dict] = field(default_factory=list)
+    truncated_overflow: bool = False
+
+
 _PROVENANCE = {'_sharedIndex', '_sharedTime', '_sharedTurn'}
 _SHARED_FIELDS = _PROVENANCE | {'_sharedUnverified'}
 
@@ -125,145 +134,181 @@ def _matches_tagged_turn(user, key, messages):
             and (key[1] == reply['content'] or (recovered and recovered == user.get('_sharedTurn'))))
 
 
-def _tagged_positions(history, messages, seed):
-    # A stale tag cannot reserve a position in a newer SQLite transcript.
-    return {user['_sharedIndex'] for user, answer in zip(history[::2], history[1::2])
-            if _valid_tags(user, answer) and _matches_tagged_turn(user, _pair_key(user, answer, seed), messages)}
-
-
-def _match_pair(rows, indices, parts, read_attachments):
-    """Return an exact position, or distinguish unavailable files from mismatches."""
-    unavailable = False
-    for index in indices:
-        row = rows[index]
-        if not parts and not row.get('attachments'):
-            return index, False
-        if parts and row.get('attachments'):
-            actual = read_attachments(row) if read_attachments else None
-            if actual is None:
-                unavailable = True
-            elif actual == parts:
-                return index, False
-    return None, unavailable
-
-
-def _pair_positions(messages, excluded=()):
-    positions = {}
-    for i, row in enumerate(messages[:-1]):
-        if i not in excluded and row['role'] == 'user' and messages[i + 1]['role'] == 'assistant':
-            positions.setdefault((direct_prompt(row), messages[i + 1]['content']), []).append(i)
-    return positions
-
-
-def _legacy_history(history, load_shared_history, legacy_attachments=None):
-    """Check inline attachments against SQLite even if the last shared write failed."""
-    messages = None
-    for user, answer in zip(history[::2], history[1::2]):
-        tagged = _tagged(user, answer)
-        if user.get('_sharedUnverified') or (tagged and not _valid_tags(user, answer)):
-            continue
-        payload = user['content']
-        if isinstance(payload, list):
-            if messages is None:
-                context = load_shared_history() if load_shared_history else ([], '')
-                messages, seed = context[:2]
-                truncated = context[2] if len(context) > 2 else []
-                removed = {}
-                for i, row in enumerate(truncated):
-                    removed.setdefault((row['prompt'], row['reply']), []).append(i)
-                positions = _pair_positions(messages, _tagged_positions(history, messages, seed))
-            parts = payload[1:]
-            key = _pair_key(user, answer, seed)
-            if tagged:
-                if not _matches_tagged_turn(user, key, messages):
-                    continue
-                match, _ = _match_pair(messages, [user['_sharedIndex']], parts, legacy_attachments)
-                if match is None:
-                    continue
-            else:
-                # The SQLite suffix may have disappeared before an HTTP failure
-                # left the old, unmarked history file intact.
-                match, unknown = _match_pair(truncated, removed.get(key, ()), parts, legacy_attachments)
-                if match is not None or unknown:
-                    continue
-                candidates = positions.get(key, [])
-                match, unknown = _match_pair(messages, candidates, parts, legacy_attachments)
-                if unknown:
-                    continue
-                if match is not None:
-                    candidates.remove(match)
-                # A readable mismatch is independent and consumes no position.
-        yield user
-        yield answer
-
-
 def _payload_text(payload):
     return payload[0]['text'] if isinstance(payload, list) else payload
 
 
-def _shared_history(history, messages, seed, legacy_attachments, retry_messages):
-    """Reconcile the wire prefix and disk independently against committed turns.
+def _pair_positions(messages, *, attachments, excluded=()):
+    positions = {}
+    for i, user in enumerate(messages[:-1]):
+        if (i not in excluded and user['role'] == 'user' and bool(user.get('attachments')) == attachments
+                and messages[i + 1]['role'] == 'assistant'):
+            positions.setdefault((direct_prompt(user), messages[i + 1]['content']), []).append(i)
+    return positions
 
-    On retry we still have the SQLite transcript from before begin() truncated
-    it. Only its verified suffix is replaced. Unrelated client exchanges stay
-    on disk but never become part of a shared model request.
-    """
+
+@dataclass
+class _AttachmentClaims:
+    # Keys are offsets in the physical history. Remaining untagged pairs are local.
+    current: dict[int, int] = field(default_factory=dict)
+    excluded: set[int] = field(default_factory=set)
+    uncertain: set[int] = field(default_factory=set)
+
+
+def _attachment_claims(history, context: SharedHistoryContext, read_attachments) -> _AttachmentClaims:
+    """Reserve tagged slots first, then decide ambiguous pairs only after all exact matches."""
+    claims = _AttachmentClaims()
+    messages, truncated = context.messages, context.truncated_attachments
+    current = _pair_positions(messages, attachments=True)
+    removed = {}
+    for i, row in enumerate(truncated):
+        removed.setdefault((row['prompt'], row['reply']), []).append(i)
+
+    # Each list contains only unclaimed slots. Tags take precedence regardless
+    # of file availability or where a local client appended its own exchanges.
+    pending = {}
+    for pos in range(0, len(history), 2):
+        user, answer = history[pos:pos + 2]
+        payload = user['content']
+        if not isinstance(payload, list):
+            continue
+        key = _pair_key(user, answer, context.seed)
+        if not _tagged(user, answer):
+            pending[pos] = key
+            continue
+        claims.excluded.add(pos)
+        if not _valid_tags(user, answer):
+            continue
+        index = user['_sharedIndex']
+        if _matches_tagged_turn(user, key, messages):
+            slot_key = (key[0], messages[index + 1]['content'])
+            slots = current.get(slot_key, [])
+            if index not in slots:
+                continue
+            slots.remove(index)
+            actual = read_attachments(messages[index]) if read_attachments else None
+            if actual is None:
+                claims.uncertain.add(pos)
+            elif actual == payload[1:]:
+                claims.current[pos] = index
+                claims.excluded.remove(pos)
+            continue
+        for slot in removed.get(key, ()):
+            row = truncated[slot]
+            if row.get('index') == index and row.get('timestamp') == user['_sharedTime']:
+                removed[key].remove(slot)
+                break
+
+    # Untagged records (including temporary quarantine) can claim only by
+    # exact bytes. An active match takes precedence over a truncated one.
+    def claim(rows, slots, parts):
+        for slot in slots:
+            if read_attachments and read_attachments(rows[slot]) == parts:
+                slots.remove(slot)
+                return slot
+        return None
+
+    unmatched = {}
+    for pos, key in pending.items():
+        parts = history[pos]['content'][1:]
+        index = claim(messages, current.get(key, ()), parts)
+        if index is not None:
+            claims.current[pos] = index
+        elif claim(truncated, removed.get(key, ()), parts) is not None:
+            claims.excluded.add(pos)
+        else:
+            unmatched[pos] = key
+
+    # A mismatch may mean a file was replaced in place. Only fully claimed
+    # groups can establish independence, and eviction destroys that evidence.
+    for pos, key in unmatched.items():
+        if context.truncated_overflow or current.get(key) or removed.get(key):
+            claims.uncertain.add(pos)
+    return claims
+
+
+def _legacy_history(history, load_shared_history, legacy_attachments=None):
+    claims = _AttachmentClaims()
+    if any(isinstance(user['content'], list) for user in history[::2]):
+        context = load_shared_history() if load_shared_history else SharedHistoryContext([])
+        claims = _attachment_claims(history, context, legacy_attachments)
+    for pos in range(0, len(history), 2):
+        user, answer = history[pos:pos + 2]
+        if pos in claims.excluded or pos in claims.uncertain:
+            continue
+        if _tagged(user, answer) and not _valid_tags(user, answer):
+            continue
+        # stream_chat saves the cleaned record only after a successful response.
+        if isinstance(user['content'], list):
+            user.pop('_sharedUnverified', None)
+        elif user.get('_sharedUnverified'):
+            continue
+        yield user
+        yield answer
+
+
+def _shared_history(history, context: SharedHistoryContext, legacy_attachments, retry_messages):
+    """Select the shared model prefix separately from the physical client history."""
+    messages, seed = context.messages, context.seed
     cutoff = len(messages) - 1
     previous = messages[:-1] if retry_messages is None else retry_messages
+    claims = _attachment_claims(history, context, legacy_attachments)
+    # Plain text retries still use the pre-truncation transcript. Never
+    # let a local duplicate take the position of a tagged exchange.
     candidates = {}
-    if any(not _tagged(u, a) for u, a in zip(history[::2], history[1::2])):
-        candidates = _pair_positions(previous, _tagged_positions(history, previous, seed))
+    if any(isinstance(u['content'], str) and not _tagged(u, a) for u, a in zip(history[::2], history[1::2])):
+        reserved = {u['_sharedIndex'] for u, a in zip(history[::2], history[1::2])
+                    if _valid_tags(u, a) and _matches_tagged_turn(u, _pair_key(u, a, seed), previous)}
+        candidates = _pair_positions(previous, attachments=False, excluded=reserved)
 
-    selected, persisted = [], []
+    selected, persisted = {}, []
     cursor = len(previous)
     for pos in range(len(history) - 2, -1, -2):
         user, answer = history[pos:pos + 2]
-        payload = user['content']
-        parts = payload[1:] if isinstance(payload, list) else []
-        key = _pair_key(user, answer, seed)
-        matches = candidates.get(key, ())
         tagged = _tagged(user, answer)
-        if tagged:
-            if not _valid_tags(user, answer):
-                # Do not repair an incomplete tag from coincidentally matching text.
-                persisted.extend((answer, user))
-                continue
-            index = user['_sharedIndex']
-            if index + 1 >= cursor or not _matches_tagged_turn(user, key, previous):
-                continue
-            # A verified retry suffix can be removed even when its file is offline.
-            if index >= cutoff:
-                cursor = index
-                continue
-            matches = (index,)
-        eligible = (i for i in reversed(matches) if i + 1 < cursor)
-        index, unavailable = _match_pair(previous, eligible, parts, legacy_attachments)
-        if index is None:
-            if unavailable:
-                # Preserve the original bytes but never promote a text-only
-                # match to verified provenance until the file is readable.
-                persisted.extend((answer, {**user, '_sharedUnverified': True}))
-                if tagged:
-                    cursor = user['_sharedIndex']
-            elif not tagged:
-                persisted.extend((answer, user))
+        if tagged and not _valid_tags(user, answer):
+            # Never repair incomplete provenance from coincidentally matching text.
+            persisted.extend((answer, user))
             continue
-        cursor = index
+        if isinstance(user['content'], list):
+            if pos in claims.uncertain:
+                persisted.extend((answer, {**user, '_sharedUnverified': True}))
+                continue
+            if pos in claims.excluded:
+                continue
+            index = claims.current.get(pos)
+            if index is None:
+                local = dict(user)
+                local.pop('_sharedUnverified', None)
+                persisted.extend((answer, local))
+                continue
+        else:
+            key = _pair_key(user, answer, seed)
+            if tagged:
+                index = user['_sharedIndex']
+                if (index + 1 >= cursor or previous[index].get('attachments')
+                        or not _matches_tagged_turn(user, key, previous)):
+                    continue
+            else:
+                index = next((i for i in reversed(candidates.get(key, ())) if i + 1 < cursor), None)
+                if index is None:
+                    persisted.extend((answer, user))
+                    continue
+        cursor = min(cursor, index)
         if index >= cutoff:
             continue
         user = {**user, '_sharedIndex': index, '_sharedTime': previous[index].get('timestamp')}
         user.pop('_sharedUnverified', None)
-        selected.extend((answer, user))
+        selected[index] = (user, answer)
         persisted.extend((answer, user))
-    selected.reverse()
     persisted.reverse()
-    return selected, persisted
+    return [row for i in sorted(selected) for row in selected[i]], persisted
 
 
 async def stream_chat(settings: dict[str, str], content: str | list, *,
                       system: str = SYSTEM_PROMPT, history_file: Path | None = None,
                       timeout: float = 300, naming=None, thinking: str | None = None,
-                      shared_messages=None, seed='', background='', legacy_attachments=None,
+                      shared_context: SharedHistoryContext | None = None, background='', legacy_attachments=None,
                       retry_messages=None, shared_turn=None, load_shared_history=None):
     """Yield (token/thinking/finish, text); persist only complete exchanges."""
     base, model, key = api_config(settings)
@@ -278,8 +323,9 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
         except (OSError, ValueError):
             raise DirectAPIError("直连会话历史损坏，请新建会话") from None
     persisted = history
-    if shared_messages is not None:
-        history, persisted = _shared_history(history, shared_messages, seed, legacy_attachments, retry_messages)
+    seed = shared_context.seed if shared_context else ''
+    if shared_context is not None:
+        history, persisted = _shared_history(history, shared_context, legacy_attachments, retry_messages)
         if seed and not persisted:
             if isinstance(content, list):
                 content = [{**content[0], 'text': seed + content[0]['text']}, *content[1:]]
@@ -374,7 +420,8 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     if not text or finish_reason != "stop":
         raise DirectAPIError("API 流中断或返回空回复，请重试")
     if history_file is not None:
-        if shared_messages is not None:
+        if shared_context is not None:
+            shared_messages = shared_context.messages
             user = {**user, '_sharedIndex': len(shared_messages) - 1,
                     '_sharedTime': shared_messages[-1]['timestamp']}
             if shared_turn:

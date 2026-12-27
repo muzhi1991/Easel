@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import permutations
 import json
 import os
 import shlex
@@ -874,9 +875,10 @@ def test_side_seed_survives_temporarily_unreadable_attachment(sandbox, monkeypat
     assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(calls[-1])
     assert 'answer-2' in str(calls[-1]) and local[:2] == third[:2]
     missing.rename(file)
-    # A local client cannot lift the quarantine on its own.
-    legacy('local-again')
-    assert 'local-only' in str(calls[-1]) and 'first attachment bytes' not in str(calls[-1])
+    # The server can now revalidate the tagged pair on either client path.
+    revalidated = legacy('local-again')
+    assert 'local-only' in str(calls[-1]) and 'first attachment bytes' in str(calls[-1])
+    assert revalidated[:2] == first
     fourth = send('fourth')
     assert fourth[:2] == first and len(fourth) == 12
     assert 'local-only' in str(fourth) and 'local-only' not in str(calls[-1])
@@ -928,7 +930,7 @@ def test_corrupt_pair_markers_never_fall_back_to_legacy(position, marker):
     if not position:
         pair[0].update(_sharedIndex=0, _sharedTime=123)
     pair[position].update(marker)
-    retained, persisted = direct_api._shared_history(pair, messages, '', None, None)
+    retained, persisted = direct_api._shared_history(pair, direct_api.SharedHistoryContext(messages), None, None)
     assert retained == [] and persisted == pair
     assert list(direct_api._legacy_history(pair, None)) == []
 
@@ -1040,46 +1042,61 @@ def test_800b253_failed_retry_does_not_expose_truncated_attachment(
     assert 'truncatedAttachments' not in db.page('shared_upgrade')
 
 
-@pytest.mark.parametrize('tagged', [True, False], ids=['tagged', '800b253'])
-def test_identical_attachment_prompt_and_reply_keep_independent_local_pair(sandbox, monkeypatch, tagged):
+@pytest.fixture
+def mixed_history(sandbox, monkeypatch):
+    db = web._conversations()
+    db.create(dict(id='shared_mixed', title='mixed', created=1))
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'mixed')
     calls = []
 
     def respond(request):
         calls.append(json.loads(request.content)['messages'][1:])
+        if calls[-1][-1]['content'] == 'fail':
+            return httpx.Response(500)
         return httpx.Response(200, text=sse(chunk('OK', finish='stop'), '[DONE]'))
 
     upstream(monkeypatch, respond)
-    web._conversations().create(dict(id='shared_mixed', title='mixed', created=1))
-    disk = direct_api.history_path(web.SESSIONS_DIR, 'mixed')
 
-    def send(turn, **kwargs):
+    def send(turn, shared=False, **kwargs):
+        if shared:
+            kwargs.update(conversationId='shared_mixed', revision=db.get('shared_mixed')['revision'])
         result = sandbox.post('/api/chat', json=dict(sessionId='mixed', turnId=turn, **kwargs))
-        assert result.status_code == 200, result.text
+        assert result.status_code == (502 if kwargs['message'] == 'fail' else 200), result.text
+        return calls[-1]
 
-    def upload(name):
+    def attach(name, shared=False):
         result = sandbox.post('/api/upload', data={'sessionId': 'mixed'},
-                              files={'files': (name, name.encode(), 'text/plain')})
+                              files={'files': (name + '.txt', name.encode(), 'text/plain')})
         assert result.status_code == 200
-        return result.json()['files'][0]
+        ref, = result.json()['files']
+        sent = send(name.lower(), shared, message='', attachments=[ref])
+        assert name + '.txt' in str(sent[-1])
+        if not shared:
+            assert 'A.txt' in str(sent[:-1])
+        return web.OUTPUTS_DIR / ref['path']
 
-    a = upload('A.txt')
-    send('shared', message='', conversationId='shared_mixed', revision=1, attachments=[a])
+    return db, disk, send, attach
+
+
+@pytest.mark.parametrize('tagged', [True, False], ids=['tagged', '800b253'])
+def test_identical_attachment_prompt_and_reply_keep_independent_local_pair(mixed_history, tagged):
+    _, disk, send, attach = mixed_history
+    a = attach('A', shared=True)
     if not tagged:
-        disk.write_text(json.dumps([calls[0][0], dict(role='assistant', content='OK')]))
-    send('local', message='', attachments=[upload('B.txt')])
-    assert 'A.txt' in str(calls[-1]) and 'B.txt' in str(calls[-1])
+        disk.write_text(json.dumps([dict(role=m['role'], content=m['content']) for m in json.loads(disk.read_text())]))
+    attach('B')
     if not tagged:
         # Make the independent record the first candidate for the shared position.
         rows = json.loads(disk.read_text())
         disk.write_text(json.dumps(rows[2:] + rows[:2]))
-    send('both', message='both')
-    assert 'A.txt' in str(calls[-1]) and 'B.txt' in str(calls[-1])
-    assert [m['content'] for m in calls[-1] if m['role'] == 'assistant'] == ['OK', 'OK']
-    (web.OUTPUTS_DIR / a['path']).unlink()
-    send('missing', message='missing')
-    assert 'A.txt' not in str(calls[-1])
+    sent = send('both', message='both')
+    assert 'A.txt' in str(sent) and 'B.txt' in str(sent)
+    assert [m['content'] for m in sent if m['role'] == 'assistant'] == ['OK', 'OK']
+    a.unlink()
+    sent = send('missing', message='missing')
+    assert 'A.txt' not in str(sent)
     # Without a tag the two same-answer records are ambiguous while A is offline.
-    assert ('B.txt' in str(calls[-1])) is tagged
+    assert ('B.txt' in str(sent)) is tagged
     assert 'B.txt' in disk.read_text()
 
 
@@ -1096,8 +1113,120 @@ def test_legacy_attachment_position_is_used_once_and_truncated_bytes_take_priori
         reads.append(row['attachments'])
         return [dict(type='text', text=row['attachments'][0])]
 
-    assert list(direct_api._legacy_history(history, lambda: (shared, ''), attachments)) == history
+    active = direct_api.SharedHistoryContext(shared)
+    assert list(direct_api._legacy_history(history, lambda: active, attachments)) == history
     assert reads == [['A']]
-    removed = [dict(prompt='same', reply='OK', attachments=['A'])]
-    assert list(direct_api._legacy_history(history, lambda: ([], '', removed), attachments)) == pair('B')
-    assert list(direct_api._legacy_history(history, lambda: ([], '', removed), lambda row: None)) == []
+    removed = direct_api.SharedHistoryContext([], truncated_attachments=[
+        dict(prompt='same', reply='OK', attachments=['A'])])
+    assert list(direct_api._legacy_history(history, lambda: removed, attachments)) == pair('B')
+    assert list(direct_api._legacy_history(history, lambda: removed, lambda row: None)) == []
+
+
+@pytest.mark.parametrize('retry', ['continue', 'edited', 'unchanged'])
+def test_unmarked_replaced_file_never_replays_original_bytes(sandbox, monkeypatch, old_attachment_history, retry):
+    db, disk, ref, file, pair, independent = old_attachment_history
+    file.write_text('replacement', encoding='utf-8')
+    before = disk.read_bytes()
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'][1:])
+        if retry != 'continue' and len(calls) == 1:
+            return httpx.Response(500)
+        return httpx.Response(200, text=sse(chunk('done', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    if retry != 'continue':
+        body = dict(message='edited') if retry == 'edited' else dict(message='', attachments=[ref])
+        result = sandbox.post('/api/chat', json=dict(conversationId='shared_upgrade', sessionId='upgrade',
+                              turnId='retry', revision=1, truncateAt=0, **body))
+        assert result.status_code == 502, result.text
+        assert disk.read_bytes() == before
+        assert 'private bytes' not in str(calls[-1])
+        if retry == 'unchanged':
+            assert 'replacement' in str(calls[-1])
+    result = sandbox.post('/api/chat', json=dict(sessionId='upgrade', message='local', turnId='local'))
+    assert result.status_code == 200, result.text
+    assert calls[-1] == [*independent, dict(role='user', content='local')]
+    assert json.loads(disk.read_text())[:2] == pair
+
+
+@pytest.mark.parametrize('order', list(permutations('ABC')))
+def test_truncated_tag_claims_offline_slot_before_independent_pairs(mixed_history, order):
+    db, disk, send, attach = mixed_history
+    a = attach('A', shared=True)
+    attach('B')
+    attach('C')
+    rows = json.loads(disk.read_text())
+    pairs = {name: rows[i:i + 2] for name, i in zip('ABC', range(0, 6, 2))}
+    disk.write_text(json.dumps([m for name in order for m in pairs[name]]))
+    before = disk.read_bytes()
+    a.unlink()
+    send('retry', shared=True, message='fail', truncateAt=0)
+    assert disk.read_bytes() == before
+    sent = send('next', message='next')
+    assert sent[:-1] == [m for name in order if name != 'A' for m in pairs[name]]
+    removed, = db.get('shared_mixed')['truncatedAttachments']
+    assert removed['index'] == 0 and removed['timestamp'] == pairs['A'][0]['_sharedTime']
+
+
+@pytest.mark.parametrize('local_first', [True, False])
+def test_two_pass_recovers_unmarked_local_attachment_after_shared_file_returns(mixed_history, local_first):
+    db, disk, send, attach = mixed_history
+    a = attach('A', shared=True)
+    attach('B')
+    rows = [dict(role=m['role'], content=m['content']) for m in json.loads(disk.read_text())]
+    if local_first:
+        rows = rows[2:] + rows[:2]
+    disk.write_text(json.dumps(rows))
+    missing = a.rename(a.with_suffix('.missing'))
+    assert send('offline', shared=True, message='offline') == [dict(role='user', content='offline')]
+    assert all(r.get('_sharedUnverified') for r in json.loads(disk.read_text())[:4:2])
+    missing.rename(a)
+    sent = send('recover', shared=True, message='recover')
+    assert 'A.txt' in str(sent) and 'B.txt' not in str(sent)
+    saved = json.loads(disk.read_text())
+    assert all('_sharedUnverified' not in row for row in saved)
+    assert [r['_sharedIndex'] for r in saved[:4] if '_sharedIndex' in r] == [0]
+    assert send('legacy', message='legacy')[:4] == rows
+
+
+def test_truncated_attachment_overflow_is_private_and_blocks_unclaimed_old_bytes(sandbox, monkeypatch):
+    db = web._conversations()
+    messages = []
+    for i in range(129):
+        ref = dict(id=str(i), name=f'{i}.txt', path=f'_inbox/missing/{i}.txt')
+        messages.extend([dict(role='user', content=str(i), timestamp=1000 + i, attachments=[ref]),
+                         dict(role='assistant', content=f'answer-{i}')])
+    db.create(dict(id='shared_overflow', title='overflow', created=1, messages=messages), importing=True)
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'overflow')
+    disk.parent.mkdir(parents=True, exist_ok=True)
+    disk.write_text(json.dumps([dict(role='user', content=[dict(type='text', text='0'),
+                                dict(type='text', text='附件 0.txt：\nprivate bytes')]), messages[1]]))
+    before = disk.read_bytes()
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'][1:])
+        if len(calls) == 1:
+            return httpx.Response(500)
+        return httpx.Response(200, text=sse(chunk('done', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    result = sandbox.post('/api/chat', json=dict(conversationId='shared_overflow', sessionId='overflow',
+                          message='retry', revision=1, truncateAt=0, turnId='retry'))
+    assert result.status_code == 502, result.text
+    assert disk.read_bytes() == before
+    result = sandbox.post('/api/chat', json=dict(sessionId='overflow', message='local', turnId='local'))
+    assert result.status_code == 200, result.text
+    assert calls[-1] == [dict(role='user', content='local')]
+    data = db.get('shared_overflow')
+    assert data['truncatedAttachmentsOverflow'] is True and len(data['truncatedAttachments']) == 128
+    assert data['truncatedAttachments'][0]['index'] == 2
+    target = db.transfer(data['id'], data['revision'], 'other', copy=True)
+    for view in [*db.list(), db.page(data['id']), db.get(target['id'])]:
+        assert not {'truncatedAttachments', 'truncatedAttachmentsOverflow'}.intersection(view)
+    db.delete(data['id'], data['revision'])
+    with db.transaction() as conn:
+        assert conn.execute('SELECT data, summary FROM conversations WHERE id=?',
+                            (data['id'],)).fetchone() == ('{}', None)
