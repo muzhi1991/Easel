@@ -53,10 +53,14 @@ from easel.gateway_endpoint import chat_completions_url, healthz_url, port_sourc
 from easel.openclaw_cmd import openclaw_base_cmd
 from easel.persona import (load_profile_text, persona_prefix, chat_turn_message,
                            profile_exists, valid_persona_name, _FILE_ORDER)
-from easel.timeouts import TIMEOUT_CHAT, TIMEOUT_DIRECT, TIMEOUT_PRODUCE, TIMEOUT_CHAT_MEDIA
+from easel.timeouts import (
+    TIMEOUT_ACCOUNT_WHOAMI, TIMEOUT_ACCOUNT_WHOAMI_SHORT,
+    TIMEOUT_ACCOUNT_WHOAMI_SLOW, TIMEOUT_ACCOUNT_WHOAMI_XHS,
+    TIMEOUT_CHAT, TIMEOUT_CHAT_MEDIA, TIMEOUT_DIRECT, TIMEOUT_ENV_INSPECTION,
+    TIMEOUT_PRODUCE,
+)
 from easel.manual_publish import build_package, publishing_mode
 from easel import remotion_env
-from easel.timeouts import TIMEOUT_ENV_INSPECTION
 from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mode,
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
@@ -6108,10 +6112,16 @@ async def _check_account_whoami(platform: str, force: bool = False):
     else:
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'web_publisher.py'), 'whoami',
                '--platform', cfg['wp']]
+    whoami_timeout = (
+        TIMEOUT_ACCOUNT_WHOAMI_XHS if backend == 'xhs'
+        else TIMEOUT_ACCOUNT_WHOAMI_SHORT if backend in ('douyin', 'wechat-oa')
+        else TIMEOUT_ACCOUNT_WHOAMI_SLOW if cfg.get('wp') in ('weixin-channels', 'twitter-x')
+        else TIMEOUT_ACCOUNT_WHOAMI
+    )
     try:
         proc = await asyncio.to_thread(subprocess.run, cmd, cwd=str(PROJECT_ROOT), env=_account_env(),
                                        capture_output=True, text=True, encoding='utf-8',
-                                       timeout=35 if backend == 'xhs' else 40 if backend in ('douyin', 'wechat-oa') else 60)
+                                       timeout=whoami_timeout)
     except subprocess.TimeoutExpired:
         detail = '校验超时（浏览器起不来或网络慢）'
         remember_failure(504, detail)

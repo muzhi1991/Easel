@@ -215,3 +215,33 @@ def test_incomplete_identity_does_not_stay_cached_for_ten_minutes(account_state,
     result = asyncio.run(web.api_account_whoami("xiaohongshu"))
     assert result["name"] == "Me"
     assert result["avatar"]
+
+
+@pytest.mark.parametrize("platform,internal_settle_s", [
+    ("weixin-channels", 45),
+    ("twitter-x", 20),
+])
+def test_slow_platform_whoami_timeout_covers_navigation_and_settle_budget(
+    account_state, monkeypatch, platform, internal_settle_s
+):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    from easel.timeouts import TIMEOUT_ACCOUNT_WHOAMI_SLOW
+
+    wp_path = Path(__file__).resolve().parents[1] / "skills/shared/scripts/web_publisher.py"
+    spec = spec_from_file_location("web_publisher_timeout_check", wp_path)
+    wp = module_from_spec(spec)
+    spec.loader.exec_module(wp)
+    cfg = wp.PLATFORMS[platform]
+    nav_s = cfg.get("login_navigation_timeout_ms", 10000) / 1000
+    settle_s = cfg.get("login_settle_ms", internal_settle_s * 1000) / 1000
+
+    seen = {}
+    def run(*args, **kwargs):
+        seen["timeout"] = kwargs["timeout"]
+        return SimpleNamespace(returncode=0, stdout='{"loggedIn":true,"name":"Me","avatar":""}')
+
+    monkeypatch.setattr(web.subprocess, "run", run)
+    asyncio.run(web.api_account_whoami(platform, force=True))
+    assert seen["timeout"] == TIMEOUT_ACCOUNT_WHOAMI_SLOW
+    assert seen["timeout"] >= nav_s + settle_s + 15
