@@ -1,5 +1,5 @@
 import type { ChatSession } from './store';
-import { historyEnd, mergeSessionSummary } from './sessionHistory';
+import { missingBody, missingDetails, historyEnd, mergeSessionSummary } from './sessionHistory';
 
 // Separate metadata from bodies: opening the home page never reads every history.
 const scope = typeof location === 'undefined' ? '/' : location.pathname.replace(/index\.html$/, '').replace(/\/?$/, '/');
@@ -55,7 +55,7 @@ async function transact<T>(mode: IDBTransactionMode, work: (tx: IDBTransaction) 
 export function summaryOnly(s: ChatSession): ChatSession {
   const { seedSnapshot: _seed, pendingInjections: _queue, ...summary } = s;
   return { ...summary, messages: [], messageStart: 0, optimistic: undefined,
-    historyLoaded: s.messageCount === 0 && !s.parentSessionId && !s.pendingInjectionCount };
+    historyLoaded: s.messageCount === 0 && !missingDetails(summary) };
 }
 export async function readCachedSummaries(): Promise<ChatSession[]> {
   return (await transact('readonly', (tx) => result<ChatSession[]>(tx.objectStore('summaries').getAll()))) || [];
@@ -102,7 +102,7 @@ export async function readCachedHistory(id: string): Promise<ChatSession | undef
     const usage = await result<Usage | undefined>(tx.objectStore('usage').get(id));
     if (!summary || !usage || usage.touched < Date.now() - MAX_AGE) return;
     const history = await result<ChatSession | undefined>(tx.objectStore('history').get(id));
-    if (!history || history.historyEpoch !== summary.historyEpoch) return;
+    if (!history || missingBody(history) || history.historyEpoch !== summary.historyEpoch) return;
     tx.objectStore('usage').put({ ...usage, touched: Date.now() });
     return mergeSessionSummary(history, summary);
   });
@@ -132,6 +132,7 @@ export async function cacheMessagePage(page: ChatSession): Promise<void> {
         merged = { ...((old.revision || 0) > (page.revision || 0) ? old : page), messages, messageStart: start, historyLoaded: true };
       } else if ((old.revision || 0) > (page.revision || 0)) return;
     }
+    if (missingBody(merged)) return;
     const latest = (summary.revision || 0) > (merged.revision || 0) ? summary : summaryOnly(merged);
     merged = mergeSessionSummary(merged, latest);
     summaries.put(latest);

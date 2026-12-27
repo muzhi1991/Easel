@@ -67,7 +67,7 @@ def test_public_key_persistent_private_and_encrypted_delivery(tmp_path, device, 
 @pytest.mark.parametrize('side', [False, True])
 def test_once_per_turn_without_browser_or_replay(tmp_path, device, monkeypatch, outcome, side):
     web._conversations().create(dict(id='shared_phone', title='private', created=1))
-    target = web._conversations().derive('shared_phone', 5) if side else web._conversations().get('shared_phone')
+    target = web._conversations().derive('shared_phone', 5, revision=1) if side else web._conversations().get('shared_phone')
     monkeypatch.setattr(web, '_shared_backend', lambda *_: 'api')
     monkeypatch.setattr(web, '_harness_settings', lambda: {})
     monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))

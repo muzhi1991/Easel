@@ -205,6 +205,8 @@ process.stdout.write(JSON.stringify(out));"""
       const page=(start,end,revision=1,epoch=0) => ({...s,revision,historyEpoch:epoch,messageStart:start,messageCount:Math.max(100,end),
         messages:Array.from({length:end-start},(_,i)=>({role:'assistant',content:String(start+i)}))});
       await cache.cacheSummaries([s]);
+      await cache.cacheMessagePage(page(100,100));
+      assert(!await cache.readCachedHistory('race'),'an empty tail cannot hydrate an evicted body');
       await Promise.all([cache.cacheMessagePage(page(50,100)),cache.cacheMessagePage(page(0,50))]);
       let loaded=await cache.readCachedHistory('race');
       assert(loaded.messages.length===100 && loaded.messageStart===0,'concurrent pages must merge');

@@ -12,6 +12,8 @@ const compile = source => ts.transpileModule(source, {
 }).outputText;
 const apiExports = {};
 const personaExports = {};
+const historyExports = {};
+runInNewContext(compile(read('lib/sessionHistory.ts')), { exports: historyExports });
 runInNewContext(compile(read('lib/personas.ts')), { exports: personaExports });
 runInNewContext(compile(read('lib/api.ts')), {
   exports: apiExports, require: name => name === './personas' ? personaExports : {}, window: { location: { pathname: '/' } }, Error,
@@ -39,7 +41,7 @@ for (const shared of [false, true]) {
     let saved, sent, error;
     const send = runInNewContext(callback('sendUserAndStream'), {
       historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError(value) { error = value; },
-      historyEnd: s => s.messages.length,
+      ...historyExports,
       useCallback: fn => fn, selectedPersona: '', personas: [], personasLoaded: true,
       availablePersona: personaExports.availablePersona,
       sessionsRef: { current: [old] }, streamCtl: { current: {} }, streamAcc: { current: {} },

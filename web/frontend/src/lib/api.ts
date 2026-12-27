@@ -824,6 +824,7 @@ export function streamChat(
   onSubmitted?: (replay: boolean) => void,
   onQuestionClosed?: (q: ChatQuestionClosed) => void,
   pushForTurn?: () => Promise<PushSubscriptionJSON | undefined>,
+  onCancelled?: () => void,
 ): AbortController {
   const controller = new AbortController();
   let lastEventId = 0;
@@ -835,7 +836,7 @@ export function streamChat(
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (turnId && submitted && !controller.signal.aborted) connection?.abort();
   };
-  const abortConnection = () => connection?.abort();
+  const abortConnection = () => { connection?.abort(); onCancelled?.(); };
   controller.signal.addEventListener('abort', abortConnection);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
   if (typeof window !== 'undefined') {

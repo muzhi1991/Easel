@@ -6,9 +6,9 @@ import { observeMobileViewport } from '../lib/mobileViewport';
 const MOBILE_QUERY = '(max-width: 768px), (max-width: 1023px) and (pointer: coarse)';
 
 /** One navigation tree: persistent on desktop, modal drawer on narrow screens. */
-export default function ResponsiveShell({ title, persona, navigation, onNewChat, panelOpen, onOpenNavigation, children }: {
+export default function ResponsiveShell({ title, persona, navigation, onNewChat, panelOpen, onClosePanel, children }: {
   panelOpen: boolean;
-  onOpenNavigation: () => void;
+  onClosePanel: () => void;
   title: string;
   persona: string;
   navigation: (close: () => void) => ReactNode;
@@ -17,6 +17,7 @@ export default function ResponsiveShell({ title, persona, navigation, onNewChat,
 }) {
   const [mobile, setMobile] = useState(() => matchMedia(MOBILE_QUERY).matches);
   const [open, setOpen] = useState(false);
+  const layout = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
@@ -46,10 +47,29 @@ export default function ResponsiveShell({ title, persona, navigation, onNewChat,
     wasOpen.current = open;
   }, [mobile, open]);
 
-  return <div className="app-layout">
-    <header className="mobile-header" inert={mobile && open}>
+  useEffect(() => {
+    if (!mobile || !panelOpen || !layout.current) return;
+    const root = layout.current;
+    const background = root.querySelector<HTMLElement>('.page-host > .chat-page');
+    const opener = background?.querySelector<HTMLElement>('.chat-side-icon');
+    if (background) background.inert = true;
+    const focusPanel = () => root.querySelector<HTMLButtonElement>('.ssp .ssp-x')?.focus();
+    focusPanel();
+    return () => {
+      if (background) background.inert = false;
+      opener?.focus();
+    };
+  }, [mobile, panelOpen]);
+
+  return <div className="app-layout" ref={layout} onKeyDown={e => {
+    if (panelOpen && e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault();
+      onClosePanel();
+    }
+  }}>
+    <header className="mobile-header" inert={mobile && (open || panelOpen)}>
       <button ref={menuButton} className="mobile-icon-button" aria-label="打开导航"
-        aria-expanded={open} aria-controls="app-navigation" onClick={() => { onOpenNavigation(); setOpen(true); }}>
+        aria-expanded={open} aria-controls="app-navigation" onClick={() => { onClosePanel(); setOpen(true); }}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>

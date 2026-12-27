@@ -25,7 +25,7 @@ def legacy(tmp_path, monkeypatch):
     monkeypatch.setattr(web, '_harness_settings', lambda: dict(runtime='hermes', models={}, sandbox='workspace-write'))
     monkeypatch.setattr(web, 'profile_exists', lambda p: p == 'painting')
     monkeypatch.setattr(web, 'PROJECT_ROOT', tmp_path)
-    db = Conversations(sessions / 'conversations.sqlite')
+    db = Conversations(sessions / 'conversations.sqlite', profile_exists=web.profile_exists)
     data = dict(id='shared_first', title='t', created=1, persona='painting', sessionKey='first',
                 messages=[dict(role='user', content='old request', agentContent='NEVER REPLAY'),
                           dict(role='assistant', content='old answer', thinking='HIDDEN',
@@ -256,7 +256,10 @@ def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, mo
     async def chat(number):
         req = web.ChatRequest(message='hello', sessionId='first', turnId=f'test{number}',
                               conversationId='shared_first', revision=legacy.get('shared_first')['revision'])
-        assert (await web.api_chat(req))['response'] == '你好'
+        stream = await web.api_chat_stream(req)
+        events = [event async for event in stream.body_iterator]
+        assert not any(e['event'] == 'error' for e in events)
+        assert ''.join(json.loads(e['data']) for e in events if e['event'] == 'token') == '你好'
 
     async def scenario():
         try:
@@ -274,7 +277,7 @@ def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, mo
 
 
 def test_side_registration_and_history_rebuild(legacy, tmp_path):
-    side = legacy.derive('shared_first', 'all')
+    side = legacy.derive('shared_first', 'all', revision=1)
     identifier, key = side['id'], side['agentSessionId']
     prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
     assert prepare(tmp_path)['registered'] == 2
@@ -294,3 +297,22 @@ def test_side_registration_and_history_rebuild(legacy, tmp_path):
         hermes_history.advance(legacy, identifier, turn, native, submit=True)
         legacy.finish(identifier, turn, dict(role='assistant', content='reply'))
         assert 'contextPending' not in legacy.get(identifier)
+
+
+def test_retry_rebuilds_prior_confirmed_conclusions_only(legacy, tmp_path):
+    side = legacy.derive('shared_first', 1, revision=1)
+    queue = legacy.enqueue_injection('shared_first', 1, side['id'], 'confirmed-finding')
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    for turn, retry in [('first', None), ('second', None), ('retry', 4)]:
+        revision = legacy.get('shared_first')['revision']
+        legacy.begin('shared_first', revision, turn, dict(role='user', content=turn, agentContent='PRIVATE'),
+                     '', retry, hermes=True,
+                     consume_injection_ids=[queue['pendingInjections'][0]['id']] if turn == 'first' else None)
+        native, background = hermes_history.context(legacy, 'shared_first', 'first', 'painting', turn)
+        if retry:
+            assert background.count('confirmed-finding') == 1 and '历史授权不延续' in background
+            assert 'PRIVATE' not in background and side['id'] not in background
+        native = native or 'native-' + turn
+        hermes_history.advance(legacy, 'shared_first', turn, native)
+        hermes_history.advance(legacy, 'shared_first', turn, native, submit=True)
+        legacy.finish('shared_first', turn, dict(role='assistant', content='answer'))

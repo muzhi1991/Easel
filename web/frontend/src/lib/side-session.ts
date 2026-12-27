@@ -5,7 +5,8 @@ export function sideTitle(title: string) {
 }
 
 export function buildBringBackDraft(side: ChatSession) {
-  return side.messages.findLast(m => m.role === 'assistant' && m.content.trim())?.content.trim().slice(0, 4000) ?? '';
+  const text = side.messages.findLast(m => m.role === 'assistant' && m.content.trim())?.content.trim() ?? '';
+  return [...text].slice(0, 4000).join('');
 }
 
 export function groupVisibleSessions(visible: ChatSession[]) {

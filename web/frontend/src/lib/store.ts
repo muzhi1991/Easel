@@ -53,6 +53,7 @@ export interface ChatSession {
   seedSnapshot?: {
     mainTitle: string;
     turnsLabel: string;
+    truncated?: boolean;
     items: Pick<ChatMessage, 'role' | 'content'>[];
     createdAt: number;
   };

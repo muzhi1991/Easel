@@ -1,5 +1,10 @@
 import type { ChatSession } from './store';
 
+export const missingDetails = (s: Omit<ChatSession, 'messages'>) =>
+  !!(s.parentSessionId && !s.seedSnapshot) || (s.pendingInjectionCount ?? 0) > (s.pendingInjections?.length ?? 0);
+
+export const missingBody = (s: ChatSession) => !!s.messageCount && !s.messages.length;
+
 export const historyEnd = (session: ChatSession) => (session.messageStart || 0) + session.messages.length;
 
 // Fetch the last sent message together with its reply. Its local placeholder
@@ -14,20 +19,29 @@ export function mergeSessionSummary(current: ChatSession | undefined, summary: C
   if (current?.historyLoaded && current.historyEpoch === summary.historyEpoch) {
     const start = Math.min(current.messageStart || 0, summary.messageCount || 0);
     const length = Math.max(0, (summary.messageCount || 0) - start);
-    return { ...summary, messageStart: start, historyLoaded: true,
+    return { ...summary, messageStart: start, historyLoaded: !summary.messageCount || current.messages.length > 0,
       ...(current.seedSnapshot ? { seedSnapshot: current.seedSnapshot } : {}),
       messages: current.messages.length > length ? current.messages.slice(0, length) : current.messages };
   }
-  return { ...summary, messages: [], messageStart: 0, historyLoaded: summary.messageCount === 0 && !summary.parentSessionId && !summary.pendingInjectionCount };
+  return { ...summary, messages: [], messageStart: 0, historyLoaded: summary.messageCount === 0 && !missingDetails(summary) };
 }
 
-export type HistoryPageMode = 'latest' | 'older' | 'newer';
+export type HistoryPageMode = 'latest' | 'older' | 'newer' | 'details';
 
 /** Apply only contiguous pages from the same history, tolerating stale replies. */
 export function mergeMessagePage(current: ChatSession, page: ChatSession, mode: HistoryPageMode): ChatSession {
   if (current.id !== page.id) return current;
   if (mode !== 'older' && current.optimistic) return current;
-  if (mode === 'latest') {
+  if (missingBody(page)) {
+    if (current.historyEpoch === page.historyEpoch && current.messages.length) return current;
+    return { ...current, historyLoaded: false, messageStart: 0 };
+  }
+  if (mode === 'details' && current.historyEpoch === page.historyEpoch &&
+      historyEnd(current) === page.messageCount && !missingBody(current)) {
+    if ((page.revision || 0) < (current.revision || 0)) return current;
+    return { ...page, messages: current.messages, messageStart: current.messageStart, historyLoaded: true };
+  }
+  if (mode === 'latest' || mode === 'details') {
     if ((page.revision || 0) < (current.revision || 0)) return current;
     return { ...page, historyLoaded: true };
   }

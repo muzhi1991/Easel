@@ -43,22 +43,22 @@ test('derive and queue mutations use server IDs, revision checks and cache autho
   const responses = [side, parent, { ...parent, pendingInjections: [], pendingInjectionCount: 0, revision: 4 }];
   runInNewContext(compile(read('lib/sharedSessions.ts')), {
     exports: api, window: { location: { pathname: '/easel/' } },
-    require: () => ({ cacheSummaries: rows => summaries.push(...rows.map(cache.summaryOnly)),
+    require: id => id === './sessionHistory' ? history : ({ cacheSummaries: rows => summaries.push(...rows.map(cache.summaryOnly)),
       cacheMessagePage: page => pages.push(page) }),
     fetch: async (url, init) => {
       calls.push([url, init.method, init.body && JSON.parse(init.body)]);
       return { ok: true, json: async () => responses.shift() };
     },
   });
-  const result = await api.deriveSharedSession(parent.id, 'all');
+  const result = await api.deriveSharedSession(parent, 'all');
   assert.equal(result.historyLoaded, true);
   assert.equal(result.messages.length, 0);
   assert.equal(result.seedSnapshot, side.seedSnapshot);
-  await api.enqueueSharedInjection({ ...parent, revision: 2 }, side.id, '结论');
+  await api.enqueueSharedInjection({ ...parent, revision: 2 }, side, '结论');
   await api.removeSharedInjection(parent, 'one');
   assert.deepEqual(calls, [
-    ['/easel/api/conversations/shared_m/derive', 'POST', { turns: 'all' }],
-    ['/easel/api/conversations/shared_m/injections', 'POST', { revision: 2, sideId: side.id, text: '结论' }],
+    ['/easel/api/conversations/shared_m/derive', 'POST', { revision: 3, turns: 'all' }],
+    ['/easel/api/conversations/shared_m/injections', 'POST', { revision: 2, sideId: side.id, sideRevision: 1, text: '结论' }],
     ['/easel/api/conversations/shared_m/injections/one?revision=3', 'DELETE', undefined],
   ]);
   assert.ok(summaries.every(s => !('seedSnapshot' in s) && !('pendingInjections' in s)));
@@ -91,7 +91,7 @@ function sender(session, online = true, result = true) {
   const send = runInNewContext(callback('sendUserAndStream'), {
     useCallback: fn => fn, sessionsRef, streamCtl: { current: {} }, streamAcc: { current: {} },
     historyBusy: { current: new Set() }, historyReady: true, historyVerified: true, navigator: { onLine: online },
-    personasLoaded: true, personas: [], historyEnd: history.historyEnd,
+    personasLoaded: true, personas: [], ...history,
     ensureSharedSession: async s => s, setHistoryError() {}, reportHistoryError(e) { throw e; }, refreshShared() {},
     saveSessions() {}, updateSessionTitle() {}, setSessions() {},
     startStream: async (...args) => { calls.push(args); return result; },
@@ -142,8 +142,8 @@ test('drawer replays only loaded history and finishes independently of the main 
   const loads = [], resumed = [], refreshed = [];
   const pending = { ...side, pendingTurnId:'job', historyLoaded:true, messageCount:1, messages:[{role:'user'}] };
   const ctx = { panelOpen:true, panelSideId:side.id, panelSide:pending, online:true, historyVerified:true,
-    sessions:[parent, pending], finishingStreams:{current:new Set()}, messageLoading:{}, messageErrors:{},
-    loadMessages:id => loads.push(id), resumePendingTurn:id => resumed.push(id), historyEnd:history.historyEnd };
+    sessions:[parent, pending], finishingStreams:{current:new Map()}, messageLoading:{}, messageErrors:{},
+    loadMessages:id => loads.push(id), resumePendingTurn:id => resumed.push(id), ...history };
   effectContaining('ids.add(panelSideId)', ctx);
   effectContaining('resumePendingTurn(panelSideId)', { ...ctx, panelSide:side });
   effectContaining('resumePendingTurn(panelSideId)', ctx);
@@ -152,7 +152,7 @@ test('drawer replays only loaded history and finishes independently of the main 
     sessionsRef:{current:ctx.sessions}, reportHistoryError(e) { throw e; }, refreshShared:async id => refreshed.push(id) });
   append(side.id, {role:'assistant', content:'ok'});
   assert.deepEqual(refreshed, [side.id]);
-  ctx.finishingStreams.current.add(side.id);
+  ctx.finishingStreams.current.set(side.id, 'job');
   ctx.panelOpen = false;
   effectContaining('ids.add(panelSideId)', ctx);
   assert.deepEqual(loads, [side.id, side.id]);
@@ -179,4 +179,46 @@ test('shared ChatPage renders a collapsible seed without a fake bubble and rende
   assert.match(html, /背景/);
   assert.doesNotMatch(html, /data-message-index/);
   assert.match(render(parent), /待带入结论.*立即发送/);
+});
+
+test('an empty positive-count tail cannot become a loaded history after eviction', () => {
+  const evicted = { ...parent, messageCount: 2, historyLoaded: false };
+  const empty = { ...evicted, messageStart: 2, historyLoaded: true, messages: [] };
+  for (const mode of ['newer', 'latest', 'details']) {
+    const missing = history.mergeMessagePage(evicted, empty, mode);
+    assert.equal(missing.historyLoaded, false);
+    assert.equal(missing.messageStart, 0);
+    const page = { ...evicted, messages: [{role:'user'}, {role:'assistant'}], messageStart: 0 };
+    const restored = history.mergeMessagePage(missing, page, 'latest');
+    assert.ok(restored.historyLoaded);
+    assert.equal(history.historyEnd(restored), 2);
+    assert.equal(history.mergeMessagePage(restored, empty, mode), restored);
+  }
+});
+
+test('draft truncation preserves an emoji at the code point limit', () => {
+  const prefix = 'a'.repeat(3999);
+  const draft = sideExports.buildBringBackDraft({ ...side,
+    messages: [{role:'assistant', content:prefix + '🐈x'}] });
+  assert.equal(draft, prefix + '🐈');
+});
+
+test('legacy side imports preserve local records and never mark a hidden conclusion migrated', async () => {
+  const store = {}, api = {}, values = new Map();
+  const localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  runInNewContext(compile(read('lib/store.ts')), { exports: store, localStorage });
+  runInNewContext(compile(read('lib/sharedSessions.ts')), {
+    exports: api, window: {location: {pathname:'/'}}, localStorage,
+    require: id => ({ './store':store, './sessionHistory':history, './historyCache':cache })[id],
+    fetch: () => assert.fail('unsafe record uploaded'),
+  });
+  const message = {role:'user', content:'visible', agentContent:'legacy-hidden'};
+  for (const fields of [{parentSessionId:'legacy'}, {pendingInjections:[]},
+    {messages:[{...message, injectedFrom:[{text:'legacy-hidden'}]}]}]) {
+    const raw = JSON.stringify([{id:'old', messages:[message], ...fields}]);
+    values.set('easel_sessions', raw);
+    await assert.rejects(api.importLocalSessions(), /无法安全导入/);
+    assert.equal(values.get('easel_sessions'), raw);
+    assert.equal(values.has(store.MIGRATED_KEY), false);
+  }
 });

@@ -1031,7 +1031,7 @@ textarea.field { resize: vertical; min-height: 90px; }
 }
 /* 旁路会话侧面板（PulseStudio 式）：右侧 drawer，无遮罩——主对话保持可见可交互 */
 .ssp {
-  position: fixed; top: 52px; right: 12px; bottom: 12px; width: min(412px, calc(100vw - 24px)); z-index: 90;
+  position: fixed; top: 52px; right: 12px; bottom: 12px; width: min(412px, calc(100vw - 24px)); z-index: 55;
   background: var(--bg-elev); border: 1px solid var(--border); border-radius: 16px;
   box-shadow: var(--shadow-lg);
   display: flex; flex-direction: column; overflow: hidden;
@@ -1917,7 +1917,8 @@ textarea.field { resize: vertical; min-height: 90px; }
   .page-host:has(> .ssp) { padding-right: min(436px, 40vw); }
   .page-host > .ssp { width: min(412px, calc(40vw - 24px)); }
 }
-@media (max-width: 768px) {
+@media (max-width: 768px), (max-width: 1023px) and (pointer: coarse) {
+  .page-host:has(> .ssp) { padding-right: 0; }
   .page-host > .ssp {
     inset: var(--app-top, 0px) 0 auto;
     height: var(--app-height, 100dvh); width: 100%; border: 0; border-radius: 0;

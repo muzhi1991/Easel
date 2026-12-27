@@ -152,6 +152,9 @@ def history(messages):
     rows = []
     for item in messages:
         row = {key: item[key] for key in ('role', 'content', 'artifactTitle') if key in item}
+        if item.get('injectedFrom'):
+            row['injectedFrom'] = [{'sideTitle': entry['sideTitle'], 'text': entry['text']}
+                                   for entry in item['injectedFrom']]
         if item.get('attachments'):
             row['attachments'] = [{k: a[k] for k in ('name', 'path') if k in a}
                                   for a in item['attachments']]

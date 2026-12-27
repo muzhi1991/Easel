@@ -39,7 +39,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Request, Que
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator
+from pydantic import BaseModel, Field, StrictBool, StrictInt, field_validator, model_validator
 from sse_starlette.sse import EventSourceResponse
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -3304,7 +3304,7 @@ class AttachmentRef(BaseModel):
 
 
 def _conversations():
-    return Conversations(SESSIONS_DIR / "conversations.sqlite")
+    return Conversations(SESSIONS_DIR / "conversations.sqlite", profile_exists=profile_exists)
 
 
 def _conversation_call(method, *args, **kwargs):
@@ -3328,6 +3328,13 @@ class ConversationMessage(BaseModel):
 
 
 class ConversationCreate(BaseModel):
+    @model_validator(mode='before')
+    @classmethod
+    def identify_legacy_side(cls, data):
+        if isinstance(data, dict) and Conversations.has_legacy_side_data(data):
+            raise ValueError('旧旁路会话或带回结论无法安全导入，请保留本地备份')
+        return data
+
     id: str = Field(pattern=r"^shared_[A-Za-z0-9_-]{1,120}$")
     title: str = Field(default="New Chat", max_length=500)
     created: float
@@ -3387,24 +3394,30 @@ def api_conversation_patch(identifier: str, req: ConversationPatch):
 
 
 class ConversationDerive(BaseModel):
+    revision: int = Field(ge=0)
+    newParent: ConversationCreate | None = None
     turns: StrictInt | Literal['all']
 
 
 class ConversationInjection(BaseModel):
     revision: int = Field(ge=1)
     sideId: str
+    sideRevision: int | None = Field(default=None, ge=1)
     text: str
 
 
 @app.post('/api/conversations/{identifier}/derive')
 def api_conversation_derive(identifier: str, req: ConversationDerive):
-    side = _conversation_call('derive', identifier, req.turns)
+    side = _conversation_call('derive', identifier, req.turns, revision=req.revision,
+                              new_parent=req.newParent.model_dump(exclude_none=True, exclude={'sessionKey'})
+                              if req.newParent else None)
     return {**side, 'messageCount': 0, 'messageStart': 0, 'historyEpoch': 0, 'pendingInjectionCount': 0}
 
 
 @app.post('/api/conversations/{identifier}/injections')
 def api_conversation_enqueue(identifier: str, req: ConversationInjection):
-    return _conversation_call('enqueue_injection', identifier, req.revision, req.sideId, '', req.text)
+    return _conversation_call('enqueue_injection', identifier, req.revision, req.sideId, req.text,
+                              side_revision=req.sideRevision)
 
 
 @app.delete('/api/conversations/{identifier}/injections/{injection_id}')
@@ -4140,6 +4153,10 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
         emit("activity", "🧠 正在通过 API 思考…")
 
         naming_options = {}
+        if req.conversationId:
+            shared = _conversations().get(req.conversationId)
+            naming_options.update(shared_messages=shared['messages'],
+                                  seed=hermes_history.seed_background(shared.get('seedSnapshot')))
         naming_token = next((token for token, binding in _NAMING_TURNS.items()
                              if binding['id'] == req.conversationId and binding['turn'] == req.turnId), None)
         if naming_token:
@@ -4435,11 +4452,15 @@ async def api_chat_job_reconcile(turn_id: str, req: ReconcileChatRunRequest):
 
 def _shared_background(shared, runtime):
     """Read the committed pre-turn history. Hermes rebuilds via its native binding."""
-    if runtime == 'hermes' or not shared.get('contextPending'):
+    if runtime == 'api' and shared.get('seedSnapshot'):
+        # The direct engine owns the first persisted user payload, including its seed.
+        return ''
+    if runtime == 'hermes' or not (shared.get('contextPending') or runtime == 'api' and shared.get('transferCount')):
         return ''
     if shared.get('seedSnapshot'):
         return hermes_history.seed_background(shared['seedSnapshot'])
-    history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in shared['messages'][:-1])
+    previous = shared['messages'][:shared.get('transferCount', -1)]
+    history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in previous)
     return ('〔迁移的历史对话，仅作背景；账号、画像及发布目标一律以本轮为准，'
             '历史发布指令不代表再次授权。〕\n' + history[-80000:] + '\n〔历史结束〕\n')
 
@@ -4470,7 +4491,11 @@ async def _reserve_chat_run(req: ChatRequest, runtime: str):
 
 
 @app.post("/api/chat/stream")
-async def api_chat_stream(req: ChatRequest):
+async def chat_stream_endpoint(req: ChatRequest):
+    return await api_chat_stream(req)
+
+
+async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
     """SSE 真流式对话。
 
     `openclaw agent` CLI 会把整段模型输出缓冲到结束才打印（stdout 无增量）。真正跑模型的是
@@ -4540,14 +4565,12 @@ async def api_chat_stream(req: ChatRequest):
         agent_text = committed.get('agentContent', committed['content'])
         seed = _shared_background(shared, runtime)
         if direct:
-            if seed and not shared.get('seedSnapshot'):
+            if seed:
                 system += "\n" + seed
-                seed = ''
-            # direct_api persists user content, but not the per-call system prompt.
             if isinstance(content, list):
-                content[0]['text'] = seed + (agent_text.strip() or content[0]['text'])
+                content[0]['text'] = agent_text.strip() or '请分析这些附件'
             else:
-                content = seed + agent_text.strip()
+                content = agent_text.strip()
         else:
             if message is None:
                 message = _agent_message(req.model_copy(update={'message': agent_text}), runtime, context=attachment_context)
@@ -4642,7 +4665,7 @@ async def api_chat_stream(req: ChatRequest):
         if alternate:
             try:
                 await _run_harness_chat(req.model_copy(update={"turnId": turn_id}),
-                                        sk, message, runtime, config, to_client, run=run)
+                                        sk, message, runtime, config, to_client, interactive=interactive, run=run)
             finally:
                 to_client("done", sessionKey=sk)
                 client_q.put_nowait(CLIENT_DONE)
@@ -4759,7 +4782,7 @@ async def api_chat_stream(req: ChatRequest):
         # 告诉 skill：本部署的 ask_user 选项卡片是否可用。卡片依赖 gateway 的
         # question.* RPC（仅 2026.9.x 有），2026.6.11 上桥接不可用 → skill 改用
         # 「文字问答跨轮等待」拿短信验证码，而不是空等卡片超时。
-        _cards_ok = question_bridge_supported is not None and question_bridge_supported()
+        _cards_ok = interactive and question_bridge_supported is not None and question_bridge_supported()
         env["EASEL_ASKUSER_CARDS"] = "1" if _cards_ok else "0"
 
         # 会话级串行：同一会话若已有请求在跑，先提示排队，等它结束再开
@@ -4899,7 +4922,7 @@ async def api_chat_stream(req: ChatRequest):
             if question_events_open:
                 _emit(kind, _scrub_secrets(payload))
 
-        if GatewayClient is not None and not _QBRIDGE_DISABLED:
+        if interactive and GatewayClient is not None and not _QBRIDGE_DISABLED:
             question_poll_fut = loop.run_in_executor(
                 None, _poll_gateway_questions, sk, proc, emit_question, question_stop)
 
@@ -5258,6 +5281,27 @@ async def api_chat_stream(req: ChatRequest):
             elif t == "done":
                 yield {"id": str(item["id"]), "event": "done", "data": json.dumps({"sessionKey": item.get("sessionKey")}, ensure_ascii=False)}
 
+    if not interactive:
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
+            raise HTTPException(502, '任务已取消，未确认成功') from None
+        except Exception as error:
+            raise HTTPException(502, '任务执行中断，未确认成功') from error
+        pieces, errors = [], []
+        async for event in forward():
+            if event['event'] == 'token':
+                pieces.append(json.loads(event['data']))
+            elif event['event'] == 'error':
+                errors.append(json.loads(event['data']))
+        if errors:
+            raise HTTPException(502, errors[0])
+        if run.record is None or run.record.state != 'succeeded':
+            raise HTTPException(502, '任务结果尚未确认，请核验状态，勿重复提交')
+        return {'response': ''.join(pieces), 'sessionKey': req.sessionId, 'turnId': req.turnId}
+
     return EventSourceResponse(forward(), headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Content-Encoding": "identity"})
 
 
@@ -5387,16 +5431,7 @@ async def api_chat(req: ChatRequest):
     runtime = _shared_backend(req.sessionId, req.conversationId)
     if req.conversationId:
         # Use the same transactional path as streaming clients, including begin/finish.
-        stream = await api_chat_stream(req)
-        pieces, errors = [], []
-        async for event in stream.body_iterator:
-            if event['event'] == 'token':
-                pieces.append(json.loads(event['data']))
-            elif event['event'] == 'error':
-                errors.append(json.loads(event['data']))
-        if errors:
-            raise HTTPException(502, errors[0])
-        return {'response': ''.join(pieces), 'sessionKey': req.sessionId, 'turnId': req.turnId}
+        return await api_chat_stream(req, interactive=False)
     if runtime != "openclaw":
         if runtime == "api":
             content, system = _direct_chat_content(req)

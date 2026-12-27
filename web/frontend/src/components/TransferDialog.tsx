@@ -26,6 +26,7 @@ export default function TransferDialog({ session, personas, onSave, onClose }: {
         {personas.map(p => <option key={p.name} value={p.name}>{p.name}</option>)}
       </select>
       <p>保留历史内容，后续创作和发布使用目标画像及其账号。复制会保留原对话。</p>
+      <p>目标对话会独立保存，不保留旁路关系、交接快照和待带入结论。</p>
       {error && <p role="alert">{error}</p>}
       <div className="rename-footer">
         <button className="btn" disabled={busy} onClick={onClose}>取消</button>

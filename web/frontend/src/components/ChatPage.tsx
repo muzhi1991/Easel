@@ -5,12 +5,20 @@ import QuestionCards from './QuestionCards';
 import BrushEntry from './BrushEntry';
 import RunRecovery from './RunRecovery';
 import type { ChatSession, ChatMessage, StreamState } from '../lib/store';
-import { historyEnd } from '../lib/sessionHistory';
+import { historyEnd, missingBody, missingDetails } from '../lib/sessionHistory';
 import { uploadFiles, adoptOversize } from '../lib/api';
 import type { UploadedFile, ThinkingLevel } from '../lib/api';
 import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
 
+export interface ChatDraft {
+  text: string;
+  files: UploadedFile[];
+  conclusion?: string;
+}
+
 interface ChatPageProps {
+  draft?: ChatDraft;
+  updateDraft: (update: (draft: ChatDraft) => ChatDraft) => void;
   sideCount?: number;
   onOpenSidePanel?: () => void;
   onReturnToParent?: () => void;
@@ -50,10 +58,13 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
-  const [input, setInput] = useState('');
+export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+  const input = draft?.text ?? '';
+  const attachments = draft?.files ?? [];
+  const setInput = (value: string) => updateDraft(d => ({ ...d, text: value }));
+  const setAttachments = (change: (files: UploadedFile[]) => UploadedFile[]) =>
+    updateDraft(d => ({ ...d, files: change(d.files) }));
   const [submitting, setSubmitting] = useState(false);
-  const [attachments, setAttachments] = useState<UploadedFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [maxMb, setMaxMb] = useState(50);
@@ -71,7 +82,8 @@ export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent,
   // Initial activity also includes lock waits. Only fresh output rules out a queue.
   const liveOutput = stream && !stream.recovery && (stream.content || stream.thinking || stream.questions.length);
   const waitingForHistory = session.source === 'server' && !!session.revision
-    && (!session.historyLoaded || !session.messages.length && (session.messageCount || 0) > 0);
+    && (!session.historyLoaded || missingBody(session));
+  const needsDetails = missingDetails(session);
   const missingLatest = waitingForHistory || (session.source === 'server' && historyEnd(session) < (session.messageCount || 0));
   const isEmpty = !session.parentSessionId && !session.pendingInjectionCount && !waitingForHistory && session.messages.length === 0 && !isStreaming;
 
@@ -172,13 +184,13 @@ export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent,
 
   const handleSend = async () => {
     const trimmed = input.trim();
-    if ((!trimmed && attachments.length === 0) || isStreaming || uploading || submitting || missingLatest || readOnly) return;
+    if ((!trimmed && attachments.length === 0) || isStreaming || uploading || submitting || needsDetails || missingLatest || readOnly) return;
     // 附件通过结构化字段发送；用户消息气泡只显示用户实际输入的文字。
     setSubmitting(true);
     followMessagesRef.current = true;
     try {
       if (await onSend(trimmed, attachments)) {
-        setInput((current) => current.trim() === trimmed ? '' : current);
+        updateDraft(d => d.text.trim() === trimmed ? { ...d, text: '' } : d);
         const sent = new Set(attachments.map((a) => a.path));
         setAttachments((current) => current.filter((a) => !sent.has(a.path)));
       }
@@ -241,7 +253,7 @@ export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent,
         {isStreaming ? (
           <button className="send-btn" onClick={onStop} title="停止生成"><IconStop size={15} /></button>
         ) : (
-          <button className="send-btn" onClick={handleSend} disabled={(!input.trim() && !attachments.length) || uploading || submitting || missingLatest || readOnly} title="发送"><IconArrowUp size={17} /></button>
+          <button className="send-btn" onClick={handleSend} disabled={(!input.trim() && !attachments.length) || uploading || submitting || needsDetails || missingLatest || readOnly} title="发送"><IconArrowUp size={17} /></button>
         )}
       </div>
       <div className="composer-hint">{isStreaming ? '生成中…' : 'Enter 发送 · Shift+Enter 换行'}</div>
@@ -302,7 +314,7 @@ export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent,
     <div className="chat-page">
       {navigation}
       {session.seedSnapshot && <details className="seed-card">
-        <summary className="seed-card-title">交接上下文 · {session.seedSnapshot.mainTitle} · {session.seedSnapshot.turnsLabel}</summary>
+        <summary className="seed-card-title">交接上下文 · {session.seedSnapshot.mainTitle} · {session.seedSnapshot.turnsLabel}{session.seedSnapshot.truncated && '（已截断）'}</summary>
         <div className="seed-card-body">
           {session.seedSnapshot.items.map((item, i) => <div key={i} className="seed-card-turn">
             <span className={`seed-card-role ${item.role}`}>{item.role === 'user' ? '用户' : '助手'}</span>
@@ -344,7 +356,7 @@ export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent,
             {historyError && <span>{historyError}</span>}
             <button className="btn btn-sm" disabled={historyLoading || readOnly} onClick={() => {
               followMessagesRef.current = false;
-              void onLoadHistory?.(!missingLatest);
+              void onLoadHistory?.(!needsDetails && !missingLatest);
             }}>{historyLoading ? '正在加载…' : historyError ? '重试加载消息' : missingLatest ? '加载新消息' : '加载更早消息'}</button>
           </div>}
           {displayMessages.map((msg, i) => {

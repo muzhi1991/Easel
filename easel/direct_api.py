@@ -81,9 +81,44 @@ async def _sse_payloads(response: httpx.Response):
         yield "\n".join(data_lines)
 
 
+def _save_history(path, history):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(history, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _shared_prefix(history, messages, seed):
+    """Keep only complete exchanges preceding the committed SQLite turn.
+
+    The file contains successful pairs only. An absolute UI index survives gaps
+    from failed turns. For older files match the stored prompt in order.
+    """
+    retained = []
+    cursor = 0
+    for user, answer in zip(history[::2], history[1::2]):
+        index = user.get('_sharedIndex')
+        if index is None:
+            payload = user['content']
+            text = payload[0]['text'] if isinstance(payload, list) else payload
+            index = next((i for i in range(cursor, len(messages) - 1)
+                          if messages[i]['role'] == 'user' and
+                          text.removeprefix(seed) == (messages[i].get('agentContent') or
+                                                      messages[i]['content']).strip()), None)
+        if index is None or index < cursor or index + 1 >= len(messages) - 1:
+            break
+        if (messages[index]['role'] != 'user' or messages[index + 1]['role'] != 'assistant' or
+                user.get('_sharedTime', messages[index].get('timestamp')) != messages[index].get('timestamp')):
+            break
+        retained.extend([{**user, '_sharedIndex': index}, answer])
+        cursor = index + 2
+    return retained
+
+
 async def stream_chat(settings: dict[str, str], content: str | list, *,
                       system: str = SYSTEM_PROMPT, history_file: Path | None = None,
-                      timeout: float = 300, naming=None, thinking: str | None = None):
+                      timeout: float = 300, naming=None, thinking: str | None = None,
+                      shared_messages=None, seed=''):
     """Yield (token/thinking/finish, text); persist only complete exchanges."""
     base, model, key = api_config(settings)
     history = []
@@ -94,9 +129,20 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
                 raise ValueError
         except (OSError, ValueError):
             raise DirectAPIError("直连会话历史损坏，请新建会话") from None
+    if shared_messages is not None:
+        retained = _shared_prefix(history, shared_messages, seed)
+        if retained != history and history_file is not None:
+            _save_history(history_file, retained)
+        history = retained
+        if seed and not history:
+            if isinstance(content, list):
+                content = [{**content[0], 'text': seed + content[0]['text']}, *content[1:]]
+            else:
+                content = seed + content
     user = {"role": "user", "content": content}
+    wire_history = [{'role': m['role'], 'content': m['content']} for m in history]
     body = {"model": model, "stream": True,
-            "messages": [{"role": "system", "content": system}, *history, user]}
+            "messages": [{"role": "system", "content": system}, *wire_history, user]}
     if naming is not None:
         body['tools'] = [NAMING_TOOL]
     if thinking and any(tag in model.lower() for tag in ('gpt-5', 'gpt-6', 'o3', 'o4')):
@@ -174,9 +220,8 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     if not text or finish_reason != "stop":
         raise DirectAPIError("API 流中断或返回空回复，请重试")
     if history_file is not None:
-        history_file.parent.mkdir(parents=True, exist_ok=True)
-        temporary = history_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps([*history, user, {"role": "assistant", "content": "".join(text)}],
-                                        ensure_ascii=False), encoding="utf-8")
-        temporary.replace(history_file)
+        if shared_messages is not None:
+            user = {**user, '_sharedIndex': len(shared_messages) - 1,
+                    '_sharedTime': shared_messages[-1]['timestamp']}
+        _save_history(history_file, [*history, user, {"role": "assistant", "content": "".join(text)}])
     yield "finish", "stop"

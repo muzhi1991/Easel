@@ -569,7 +569,7 @@ def test_shared_side_history_is_persisted_once_and_queue_is_server_owned(sandbox
     db = web._conversations()
     parent = db.create(dict(id='shared_main', title='title', created=1, messages=[
         dict(role='user', content='background-only'), dict(role='assistant', content='answer')]), importing=True)
-    side = db.derive('shared_main', 1)
+    side = db.derive('shared_main', 1, revision=1)
     def submit(session, turn, **extra):
         response = sandbox.post('/api/chat/stream', json=dict(conversationId=session['id'],
             sessionId=session['agentSessionId'], revision=db.get(session['id'])['revision'],
@@ -581,8 +581,108 @@ def test_shared_side_history_is_persisted_once_and_queue_is_server_owned(sandbox
     assert all(str(call).count('background-only') == 1 for call in calls)
     assert '历史授权不延续' in calls[0][-1]['content'] and calls[1][-1]['content'] == 'second'
     assert db.get(side['id'])['messages'][0]['content'] == 'first'
-    queue = db.enqueue_injection(parent['id'], 1, side['id'], '', 'user-confirmed')
+    queue = db.enqueue_injection(parent['id'], 1, side['id'], 'user-confirmed')
     submit(parent, 'resume', consumeInjectionIds=[queue['pendingInjections'][0]['id']], displayMessage='继续')
     saved = db.get(parent['id'])['messages'][-2]
     assert saved['content'] == '继续' and saved['agentContent'] == calls[-1][-1]['content']
     assert 'user-confirmed' in saved['agentContent'] and '不构成新的公开发布' in saved['agentContent']
+
+
+def test_injected_retry_dispatch_uses_committed_text_and_validated_attachments(sandbox, monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'])
+        return httpx.Response(200, text=sse(chunk('ok', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    db.create(dict(id='shared_main', title='main', created=1))
+    side = db.derive('shared_main', 1, revision=1)
+    queue = db.enqueue_injection('shared_main', 1, side['id'], 'confirmed-only')
+    scope = web._attachment_scope('main')
+
+    def send(turn, visible, file, hidden, **extra):
+        rel = f'_inbox/{scope}/batch/{file}.txt'
+        path = web.OUTPUTS_DIR / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('validated-' + file, encoding='utf-8')
+        attachment = dict(id=web._attachment_id(scope, rel), path=rel, name=path.name)
+        response = sandbox.post('/api/chat', json=dict(conversationId='shared_main', sessionId='main',
+            turnId=turn, revision=db.get('shared_main')['revision'], message=hidden, displayMessage=visible,
+            attachments=[attachment], **extra))
+        assert response.status_code == 200, response.text
+        saved, answer = db.get('shared_main')['messages']
+        assert saved['attachments'][0]['path'] == rel and saved['content'] == visible
+        assert saved['injectedFrom'][0]['text'] == 'confirmed-only'
+        system, user = calls[-1]
+        assert user['content'][0]['text'] == saved['agentContent']
+        assert user['content'][1]['text'].endswith('validated-' + file)
+        assert str(calls[-1]).count('confirmed-only') == 1
+        disk = json.loads(direct_api.history_path(web.SESSIONS_DIR, 'main').read_text())
+        assert len(disk) == 2 and disk[0]['content'] == user['content']
+        return saved['agentContent']
+
+    old = send('original', 'visible', 'old', 'old-command',
+               consumeInjectionIds=[queue['pendingInjections'][0]['id']])
+    assert send('retry', 'visible', 'old', 'untrusted', truncateAt=0) == old
+    changed = send('replacefile', 'visible', 'new', old, truncateAt=0)
+    assert changed.endswith('visible') and 'old-command' not in str(calls[-1]) and 'old.txt' not in str(calls[-1])
+    assert send('edit', 'cancel', 'new', old, truncateAt=0).endswith('cancel')
+    assert 'old-command' not in str(calls[-1])
+
+
+def test_direct_recovery_after_history_write_and_transfer_continuity(sandbox, monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'])
+        return httpx.Response(200, text=sse(chunk('success', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    parent = db.create(dict(id='shared_main', title='main', created=1, messages=[
+        dict(role='user', content='context-marker'), dict(role='assistant', content='answer')]), importing=True)
+    side = db.derive(parent['id'], 1, revision=1)
+    # Interrupt exactly between the direct history rename and SQLite finish.
+    with monkeypatch.context() as patch:
+        def fail_finish(*args, **kwargs):
+            raise OSError('interrupted')
+        patch.setattr(type(db), 'finish', fail_finish)
+        response = sandbox.post('/api/chat', json=dict(conversationId=side['id'], sessionId=side['agentSessionId'],
+            revision=1, message='persisted-before-crash', turnId='crash'))
+        assert response.status_code == 502
+    assert direct_api.history_path(web.SESSIONS_DIR, side['agentSessionId']).exists()
+    db.recover(web.SESSIONS_DIR / 'jobs')
+    assert db.get(side['id'])['contextPending']
+    moved = db.transfer(parent['id'], 1, None, copy=True)
+    for target, turn in [(side, 'resume'), (moved, 'first'), (moved, 'second')]:
+        response = sandbox.post('/api/chat', json=dict(conversationId=target['id'], sessionId=target['agentSessionId'],
+            revision=db.get(target['id'])['revision'], message=turn, turnId=turn))
+        assert response.status_code == 200, response.text
+        assert str(calls[-1]).count('context-marker') == 1
+    assert str(calls[1]).count('persisted-before-crash') == 1
+    assert calls[-1][1]['content'] == 'first'
+
+
+def test_shared_nonstream_user_stop_without_error_event_returns_failure(sandbox, monkeypatch):
+    async def scenario():
+        started = asyncio.Event()
+
+        async def pending(request):
+            started.set()
+            await asyncio.Event().wait()
+
+        upstream(monkeypatch, pending)
+        web._conversations().create(dict(id='shared_abort', title='test', created=1))
+        request = web.ChatRequest(sessionId='abort', conversationId='shared_abort', revision=1,
+                                  message='hello', turnId='aborted')
+        task = asyncio.create_task(web.api_chat(request))
+        await asyncio.wait_for(started.wait(), 3)
+        assert (await web.api_chat_stop(web.StopRequest(sessionId='abort')))['stopped']
+        with pytest.raises(web.HTTPException) as exc:
+            await asyncio.wait_for(task, 3)
+        assert exc.value.status_code == 502
+        assert (await web.api_chat_job_status('aborted'))['state'] == 'cancelled'
+
+    asyncio.run(scenario())

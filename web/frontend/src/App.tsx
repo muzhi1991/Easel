@@ -7,7 +7,7 @@ import { deriveSharedSession, enqueueSharedInjection, removeSharedInjection } fr
 import Sidebar from './components/Sidebar';
 import ResponsiveShell from './components/ResponsiveShell';
 import type { Page } from './components/Sidebar';
-import ChatPage from './components/ChatPage';
+import ChatPage, { type ChatDraft } from './components/ChatPage';
 import SkillPage from './components/SkillPage';
 import OutputsPage from './components/OutputsPage';
 import AccountsPage from './components/AccountsPage';
@@ -41,7 +41,7 @@ import { transferSharedSession, loadSharedSessions, getSharedSession, ensureShar
 import { readCachedSummaries, readCachedHistory } from './lib/historyCache';
 import PwaNotice from './components/PwaNotice';
 
-import { historyEnd, mergeSessionSummary, mergeMessagePage, nextMessageStart } from './lib/sessionHistory';
+import { missingBody, missingDetails, historyEnd, mergeSessionSummary, mergeMessagePage, nextMessageStart } from './lib/sessionHistory';
 
 const SELECTED_PERSONA_KEY = 'easel_tab_persona';
 const ONBOARDING_SEEN_KEY = 'easel_onboarding_seen';
@@ -233,12 +233,19 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
 
+  // Drafts live for this tab only. Late uploads and send completions update
+  // the originating conversation even when its drawer has been unmounted.
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
+  const updateDraft = (id: string, update: (old: ChatDraft) => ChatDraft) =>
+    setDrafts(prev => ({ ...prev, [id]: update(prev[id] ?? { text: '', files: [] }) }));
+  const panelVersion = useRef(0);
+  const selectSide = (id: string | null) => { panelVersion.current++; setPanelSideId(id); };
   const [panelParentId, setPanelParentId] = useState<string | null>(null);
   const [panelSideId, setPanelSideId] = useState<string | null>(null);
   const panelOpen = currentPage === 'chat' && !!activeSession && panelParentId === activeSession.id;
   const sides = activeSession ? sessions.filter(s => s.parentSessionId === activeSession.id) : [];
   const panelSide = panelOpen && sides.find(s => s.id === panelSideId);
-  const closePanel = () => { setPanelParentId(null); setPanelSideId(null); };
+  const closePanel = () => { setPanelParentId(null); selectSide(null); };
   useEffect(() => { if (!panelOpen) closePanel(); }, [panelOpen]);
 
   // Other pages may choose a different persona for their next task. Returning to
@@ -258,8 +265,8 @@ export default function App() {
   // ---- 流式对话：状态与生命周期都放在 App（永不卸载），切页/切 ChatPage 都不中断/丢失 ----
   const [streams, setStreams] = useState<Record<string, StreamState>>({});
   const streamCtl = useRef<Record<string, AbortController>>({});
-  const finishingStreams = useRef(new Set<string>());
-  const streamAcc = useRef<Record<string, { content: string; thinking: string; steps: string[]; questions: ChatQuestion[] }>>({});
+  const finishingStreams = useRef(new Map<string, string>());
+  const streamAcc = useRef<Record<string, { turnId?: string; content: string; thinking: string; steps: string[]; questions: ChatQuestion[] }>>({});
   const finalizers = useRef(new Map<string, { owner: object; finish: () => void; timer?: ReturnType<typeof setTimeout> }>());
   const answeredRef = useRef<Set<string>>(new Set());   // 已提交答案的 question id：重放/恢复不再重现
   // ---- 打字机：分批到达的 token 按节奏吐给界面 ----
@@ -296,7 +303,7 @@ export default function App() {
       // A transient page failure after closing a panel has no visible retry button.
       if (finishingStreams.current.size) setMessageErrors(prev => {
         const next = { ...prev };
-        for (const id of finishingStreams.current) delete next[id];
+        for (const id of finishingStreams.current.keys()) delete next[id];
         return next;
       });
       void refreshShared().catch(reportHistoryError);
@@ -332,16 +339,17 @@ export default function App() {
     }
     if (older && (!current.historyLoaded || !current.messageStart)) return;
     if (!older && (current.optimistic || streamCtl.current[id] || historyBusy.current.has(id))) return;
-    const detailsMissing = (current.parentSessionId && !current.seedSnapshot) ||
-      (current.pendingInjectionCount && !current.pendingInjections);
-    if (!older && !detailsMissing && current.historyLoaded && historyEnd(current) >= (current.messageCount || 0)) return;
+    const details = missingDetails(current);
+    const loaded = current.historyLoaded && !missingBody(current);
+    if (!older && !details && loaded && historyEnd(current) >= (current.messageCount || 0)) return;
     const nextStart = nextMessageStart(current);
-    const mode = older ? 'older' : current.historyLoaded && current.messages.length && nextStart > 0 ? 'newer' : 'latest';
+    const mode = older ? 'older' : !loaded ? 'latest' : details ? 'details' :
+      current.messages.length && nextStart > 0 ? 'newer' : 'latest';
     messageRequests.current.add(id);
     setMessageLoading((p) => ({ ...p, [id]: true }));
     setMessageErrors((p) => ({ ...p, [id]: '' }));
     try {
-      const page = await getSharedSession(id, mode === 'latest' ? {} : {
+      const page = await getSharedSession(id, mode === 'latest' || mode === 'details' ? {} : {
         ...(older ? { before: current.messageStart } : { after: nextStart - 1 }),
         epoch: current.historyEpoch,
       });
@@ -377,7 +385,7 @@ export default function App() {
   // A closed drawer can still own a finishing stream. Reconcile its persisted
   // page before dropping the live bubble and releasing the PWA update guard.
   useEffect(() => {
-    const ids = new Set(finishingStreams.current);
+    const ids = new Set(finishingStreams.current.keys());
     if (panelOpen && panelSideId) ids.add(panelSideId);
     for (const id of ids) {
       if (!messageErrors[id] && !messageLoading[id]) void loadMessages(id);
@@ -476,12 +484,13 @@ export default function App() {
     finalizers.current.delete(sessionId);
     // 打字机收尾：剩余队列立刻吐出，避免结束瞬间内容被截断
     flushTyping(sessionId);
+    const turnId = streamAcc.current[sessionId]?.turnId;
     delete streamCtl.current[sessionId];
     delete streamAcc.current[sessionId];
     if (sessionsRef.current.find((s) => s.id === sessionId)?.source === 'server') {
       // Keep the final bubble until its persisted page arrives. Removing it
       // between two network requests would shrink the thread and steal scroll.
-      finishingStreams.current.add(sessionId);
+      if (turnId) finishingStreams.current.set(sessionId, turnId);
       setStreams((prev) => failed && prev[sessionId]
         ? { ...prev, [sessionId]: { ...prev[sessionId], recovery: 'manual' } }
         : { ...prev });
@@ -495,14 +504,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const settled = [...finishingStreams.current].filter((id) => {
+    const settled = [...finishingStreams.current].filter(([id, turnId]) => {
       const s = sessions.find((item) => item.id === id);
-      return !s || s.historyLoaded && !s.optimistic && !s.pendingTurnId && historyEnd(s) >= (s.messageCount || 0);
+      return !s || (!s.optimistic && (s.pendingTurnId ? s.pendingTurnId !== turnId :
+        s.historyLoaded && !missingBody(s) && historyEnd(s) >= (s.messageCount || 0)));
     });
     if (!settled.length) return;
+    // Release synchronously before this commit's resume effects run.
+    for (const [id] of settled) finishingStreams.current.delete(id);
     setStreams((prev) => {
       const next = { ...prev };
-      for (const id of settled) { delete next[id]; finishingStreams.current.delete(id); }
+      for (const [id] of settled) delete next[id];
       return next;
     });
   }, [sessions]);
@@ -606,7 +618,7 @@ export default function App() {
       const next = prev.map((s) => (s.id === sessionId ? { ...s, pendingTurnId: turnId } : s));
       saveSessions(next); return next;
     });
-    const owner = { content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[] };
+    const owner = { turnId, content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[] };
     streamAcc.current[sessionId] = owner;
     setStreams((prev) => ({ ...prev, [sessionId]: { content: '', thinking: '', activity: '', questions: [] } }));
     // 打字机队列：流式事件按批到达（OpenClaw 攒批），前端按字符节奏显示，体验逐字浮现。
@@ -657,6 +669,7 @@ export default function App() {
       },
       (closed) => closeQuestion(sessionId, closed),
       currentPushSubscription,
+      () => resolve(false),
     );
   }), [finalizeStream, closeQuestion, receiveQuestion, streamActivity, streamRecovery]);
 
@@ -669,7 +682,7 @@ export default function App() {
     if (!last || last.role !== 'user') return;   // 没有悬空的用户消息 = 无需恢复
     let turnId = s.pendingTurnId;
     try { if (s.source !== 'server') turnId = sessionStorage.getItem(`easel_pending_turn:${sessionId}`) || turnId; } catch { /* use persisted id */ }
-    const owner = { content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[] };
+    const owner = { turnId, content: '', thinking: '', steps: [] as string[], questions: [] as ChatQuestion[] };
     streamAcc.current[sessionId] = owner;
     setStreams((p) => ({ ...p, [sessionId]: { content: '', thinking: '', recovery: 'replay', activity: '⏳ 正在接回上一轮结果…', questions: [] } }));
     typingBuf.current[sessionId] = '';
@@ -758,8 +771,8 @@ export default function App() {
     if ((!agentMessage && attachments.length === 0) || streamCtl.current[sessionId] || streamAcc.current[sessionId] || historyBusy.current.has(sessionId)) return false;
     let cur = sessionsRef.current.find((s) => s.id === sessionId);
     if (!cur || !historyReady || !navigator.onLine || !historyVerified) return false;
-    if (cur.source === 'server' && (!cur.historyLoaded || historyEnd(cur) !== cur.messageCount)) return false;
-    if (truncateAt == null && cur.pendingInjectionCount && !cur.pendingInjections) {
+    if (cur.source === 'server' && (!cur.historyLoaded || missingBody(cur) || historyEnd(cur) !== cur.messageCount)) return false;
+    if (truncateAt == null && cur.pendingInjectionCount && missingDetails(cur)) {
       setHistoryError('待带入结论正在同步，请稍后重试。');
       return false;
     }
@@ -1066,21 +1079,30 @@ export default function App() {
     void refreshPersonas().catch(() => {});
   }, [refreshPersonas]);
 
+  const panelReadOnly = !online || !historyVerified || !activeSession ||
+    !!activeSession.optimistic || !!(activeSession.persona && (!personasLoaded || !availablePersona(activeSession.persona, personas)));
+  const canBring = !!(panelSide && !panelReadOnly && panelSide.historyLoaded && !panelSide.optimistic &&
+    !panelSide.pendingTurnId && !streams[panelSide.id] && !messageLoading[panelSide.id] && !messageErrors[panelSide.id] &&
+    !missingDetails(panelSide) && panelSide.messages.length && historyEnd(panelSide) === panelSide.messageCount);
+
   const deriveSide = async (turns: number | 'all') => {
-    if (!activeSession || (!activeSession.revision && historyBusy.current.has(activeSession.id))) return;
+    if (!activeSession || !panelOpen || panelReadOnly || !navigator.onLine || historyBusy.current.has(activeSession.id)) return;
     const parent = activeSession;
-    if (!parent.revision) historyBusy.current.add(parent.id);
+    const version = ++panelVersion.current;
+    historyBusy.current.add(parent.id);
     try {
-      const saved = await ensureSharedSession(parent);
-      if (!parent.revision) setSessions(prev => prev.map(s => s.id === saved.id ? saved : s));
-      const side = await deriveSharedSession(saved.id, turns);
-      setSessions(prev => [side, ...prev.filter(s => s.id !== side.id)]);
-      setPanelSideId(side.id);
-    } catch (error) { reportHistoryError(error); }
-    finally { if (!parent.revision) historyBusy.current.delete(parent.id); }
+      const side = await deriveSharedSession(parent, turns);
+      setSessions(prev => [side, ...prev.filter(s => s.id !== side.id).map(s =>
+        s.id === parent.id && !s.revision ? { ...s, revision: 1 } : s)]);
+      if (version === panelVersion.current) selectSide(side.id);
+    } catch (error) {
+      reportHistoryError(error);
+      void refreshShared(parent.id).catch(reportHistoryError);
+    } finally { historyBusy.current.delete(parent.id); }
   };
 
   const changeQueue = async (parent: ChatSession, save: () => Promise<ChatSession>) => {
+    if (!online || !navigator.onLine || !historyVerified) return false;
     if (historyBusy.current.has(parent.id) || parent.optimistic || parent.pendingTurnId) {
       setHistoryError('主会话正在更新，请稍后再带入结论。');
       return false;
@@ -1104,9 +1126,10 @@ export default function App() {
       apiDirect={apiDirect}
       key={session.id}
       session={session}
+      draft={drafts[session.id]} updateDraft={update => updateDraft(session.id, update)}
       sideCount={sides.length}
       onOpenSidePanel={session.source === 'server' && !session.parentSessionId
-        ? () => { setPanelSideId(null); setPanelParentId(session.id); } : undefined}
+        ? () => { selectSide(null); setPanelParentId(session.id); } : undefined}
       onReturnToParent={!inPanel && session.parentSessionId && sessions.some(s => s.id === session.parentSessionId)
         ? () => handleSessionSelect(session.parentSessionId!) : undefined}
       onRemoveInjection={id => void changeQueue(session, () => removeSharedInjection(session, id))}
@@ -1171,9 +1194,14 @@ export default function App() {
             {renderChat(activeSession)}
             {panelOpen && <SideSessionPanel key={panelSideId || 'list'} mainSession={activeSession}
               sideSessions={sides} openSideId={panelSideId} streams={streams} historyError={historyError}
-              onClose={closePanel} onSelectSide={setPanelSideId} onDeleteSide={handleSessionDelete}
-              onDerive={deriveSide} onBringBack={(id, text) => changeQueue(activeSession,
-                () => enqueueSharedInjection(activeSession, id, text))}>
+              onClose={closePanel} onSelectSide={selectSide} onDeleteSide={handleSessionDelete}
+              readOnly={panelReadOnly} canBring={canBring}
+              conclusion={panelSide ? drafts[panelSide.id]?.conclusion : undefined}
+              onEdit={conclusion => panelSide && updateDraft(panelSide.id, d => ({ ...d, conclusion }))}
+              onDerive={deriveSide} onBringBack={async (id, text) => {
+                if (!canBring || !panelSide || id !== panelSide.id) return false;
+                return changeQueue(activeSession, () => enqueueSharedInjection(activeSession, panelSide, text));
+              }}>
               {panelSide && renderChat(panelSide, true)}
             </SideSessionPanel>}
           </>
@@ -1228,7 +1256,7 @@ export default function App() {
 
   return (
     <>
-      <ResponsiveShell panelOpen={panelOpen} onOpenNavigation={closePanel}
+      <ResponsiveShell panelOpen={panelOpen} onClosePanel={closePanel}
         title={{dashboard: '工作台', chat: '对话', skills: '技能库', outputs: '内容库', accounts: '账号', profile: '画像', trends: '热点雷达', ideas: '选题库', calendar: '内容日历', publish: '发布中心', breakdown: '爆款拆解'}[currentPage]}
         persona={selectedPersona || '通用模式'} onNewChat={handleNewChat}
         navigation={(close) => <Sidebar
@@ -1256,13 +1284,17 @@ export default function App() {
         gatewayStatus={gatewayStatus}
         apiDirect={apiDirect}
         agentRuntime={agentRuntime}
-        onOpenSettings={() => { setSettingsOpen(true); close(); }}
+        onOpenSettings={() => { closePanel(); setSettingsOpen(true); close(); }}
       />}>
         {sessionSaveError && <div className="notice-error" role="alert">会话未能写入浏览器存储，内容仍保留在当前页面。请检查存储空间或权限。<button className="btn btn-sm" onClick={() => setSessionSaveError(false)}>关闭提示</button></div>}
         {(['trends', 'ideas', 'calendar', 'publish', 'breakdown'] as Page[]).includes(currentPage) && (
           <SubNav current={currentPage} onNavigate={setCurrentPage} />
         )}
-        <PwaNotice busy={Object.keys(streams).length > 0 || sessions.some(s => !!s.pendingTurnId)} />
+        <PwaNotice busy={Object.keys(streams).length > 0 || sessions.some(s => !!s.pendingTurnId)}
+          hasSavedDraft={sessions.some(s => {
+            const d = drafts[s.id];
+            return !!(d?.text.trim() || d?.files.length || d?.conclusion?.trim());
+          })} />
         {(!online || !historyVerified) && historyReady && <div className="history-notice" role="status">
           {!online ? '当前离线，可阅读已缓存的对话。联网后自动同步。' : '正在核对服务端记录，当前显示本地缓存。'}
         </div>}

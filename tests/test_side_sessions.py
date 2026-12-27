@@ -11,6 +11,7 @@ from web import app as web
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(web, 'SESSIONS_DIR', tmp_path / 'sessions')
+    monkeypatch.setattr(web, 'profile_exists', lambda name: name == '作者')
     db = web._conversations()
     history = [dict(role=role, content=f'{role}-{i}', agentContent='private', thinking='secret')
                for i in range(50) for role in ('user', 'assistant', 'assistant')]
@@ -20,7 +21,7 @@ def store(tmp_path, monkeypatch):
 
 
 def test_snapshot_uses_full_history_and_stays_separate(store):
-    side = store.derive('shared_main', 20, now_ms=42)
+    side = store.derive('shared_main', 20, now_ms=42, revision=1)
     assert side['id'] == 'shared_' + side['agentSessionId'] != 'shared_main'
     assert side['persona'] == '作者' and side['thinking'] == 'medium'
     assert side['revision'] == 1 and side['source'] == 'server' and side['contextPending']
@@ -29,29 +30,29 @@ def test_snapshot_uses_full_history_and_stays_separate(store):
     assert snapshot['createdAt'] == 42 and snapshot['mainTitle'] == '主题'
     assert len(snapshot['items']) == 60
     assert snapshot['items'][0] == dict(role='user', content='user-30')
-    assert len(store.derive('shared_main', 'all')['seedSnapshot']['items']) == 150
+    assert len(store.derive('shared_main', 'all', revision=1)['seedSnapshot']['items']) == 78
     for summary in store.list():
         assert not {'messages', 'seedSnapshot', 'pendingInjections'} & summary.keys()
     with pytest.raises(Conflict, match='不能再派生'):
-        store.derive(side['id'], 1)
+        store.derive(side['id'], 1, revision=1)
     with pytest.raises(Conflict):
         store.patch(side['id'], 1, {'persona': None})
     with pytest.raises(Conflict):
         store.patch(side['id'], 1, {'seedSnapshot': None})
     for invalid in [True, 0, -1, '3', None]:
         with pytest.raises(Conflict):
-            store.derive('shared_main', invalid)
+            store.derive('shared_main', invalid, revision=1)
     store.patch('shared_main', 1, {'title': '改名'})
     store.delete('shared_main', 2)
     assert store.page(side['id'])['seedSnapshot'] == snapshot
     with pytest.raises(Missing):
-        store.enqueue_injection('shared_main', 2, side['id'], '', '结论')
+        store.enqueue_injection('shared_main', 2, side['id'], '结论')
 
 
 def test_general_mode_and_snapshot_limits(store):
     store.create(dict(id='shared_long', title='long', created=0,
                       messages=[dict(role='user', content='字' * 5000)] * 30), importing=True)
-    side = store.derive('shared_long', 'all')
+    side = store.derive('shared_long', 'all', revision=1)
     assert side['persona'] is None
     items = side['seedSnapshot']['items']
     assert max(len(m['content']) for m in items) <= 2000
@@ -59,16 +60,16 @@ def test_general_mode_and_snapshot_limits(store):
 
 
 def test_queue_limits_ownership_and_remove(store):
-    side = store.derive('shared_main', 5)
+    side = store.derive('shared_main', 5, revision=1)
     other = store.transfer('shared_main', 1, '作者', copy=True)
     for parent, text in [(other, 'wrong'), (side, 'wrong'), (store.get('shared_main'), '  ')]:
         with pytest.raises(Conflict):
-            store.enqueue_injection(parent['id'], 1, side['id'], '', text)
+            store.enqueue_injection(parent['id'], 1, side['id'], text)
     for i in range(5):
-        result = store.enqueue_injection('shared_main', 1+i, side['id'], 'spoofed', '   ' + 'a' * 4100)
+        result = store.enqueue_injection('shared_main', 1+i, side['id'], '   ' + 'a' * 4100)
         assert result['pendingInjectionCount'] == i+1 and 'messages' not in result
     with pytest.raises(Conflict):
-        store.enqueue_injection('shared_main', 6, side['id'], '', 'overflow')
+        store.enqueue_injection('shared_main', 6, side['id'], 'overflow')
     queue = store.page('shared_main')['pendingInjections']
     assert len(queue) == 5 and queue[0]['text'] == 'a' * 4000 and queue[0]['sideTitle'] == side['title']
     with pytest.raises(Conflict):
@@ -77,9 +78,9 @@ def test_queue_limits_ownership_and_remove(store):
 
 
 def test_atomic_subset_retry_and_transfer(store):
-    side = store.derive('shared_main', 5)
+    side = store.derive('shared_main', 5, revision=1)
     for rev in (1, 2):
-        store.enqueue_injection('shared_main', rev, side['id'], '', f'  conclusion-{rev} ')
+        store.enqueue_injection('shared_main', rev, side['id'], f'  conclusion-{rev} ')
     queue = store.page('shared_main')['pendingInjections']
     first, second = [item['id'] for item in queue]
     msg = dict(role='user', content='visible', agentContent='actual')
@@ -108,8 +109,8 @@ def test_atomic_subset_retry_and_transfer(store):
 
 
 def test_concurrent_clients_consume_once(store):
-    side = store.derive('shared_main', 1)
-    result = store.enqueue_injection('shared_main', 1, side['id'], '', 'text')
+    side = store.derive('shared_main', 1, revision=1)
+    result = store.enqueue_injection('shared_main', 1, side['id'], 'text')
     def send(turn):
         try:
             store.begin('shared_main', 2, turn, dict(role='user', content='now'), '',
@@ -126,7 +127,7 @@ def test_routes_and_missing_persona_rejection(store, monkeypatch):
     origin = 'http://localhost:7860'
     api = TestClient(web.app, base_url=origin, headers={'Origin': origin})
     path = '/api/conversations/shared_main'
-    side = api.post(path + '/derive', json={'turns': 'all'}).json()
+    side = api.post(path + '/derive', json={'turns': 'all', 'revision': 1}).json()
     queue = api.post(path + '/injections', json=dict(sideId=side['id'], revision=1, text='test')).json()
     key = queue['pendingInjections'][0]['id']
     monkeypatch.setattr(web, 'profile_exists', lambda _: False)
@@ -151,7 +152,7 @@ def test_codex_receives_background_only_on_first_success(store, monkeypatch):
     monkeypatch.setattr(web, '_shared_backend', lambda *_: 'codex')
     monkeypatch.setattr(web, 'profile_exists', lambda _: True)
     monkeypatch.setattr(web.harnesses, 'adapter', lambda runtime: FakeCodex())
-    side = store.derive('shared_main', 1)
+    side = store.derive('shared_main', 1, revision=1)
     origin = 'http://localhost:7860'
     client = TestClient(web.app, base_url=origin, headers={'Origin': origin})
     for turn in ('first', 'second'):
@@ -161,3 +162,95 @@ def test_codex_receives_background_only_on_first_success(store, monkeypatch):
         assert not store.get(side['id']).get('contextPending')
     assert calls[0].count('user-49') == 1 and '历史授权不延续' in calls[0]
     assert 'user-49' not in calls[1] and 'user-48' not in calls[0]
+
+
+def test_snapshot_never_splits_round_or_exceeds_serialized_budget(store):
+    import json
+    user = dict(role='user', content='a')
+    reply = dict(role='assistant', content='b')
+    for name, messages, expected in [
+        ('tiny', [user, reply] * 12000, 80),
+        ('overflow', [user] + [reply] * 81, 0),
+        ('orphan', [reply] * 12, 0),
+        ('partial', [user] + [reply] * 79 + [user, reply], 2),
+        ('escaped', [dict(role='user', content='\x01' * 2000), reply] * 3, 2),
+    ]:
+        identifier = 'shared_' + name
+        store.create(dict(id=identifier, title=name, created=0, messages=messages), importing=True)
+        snap = store.derive(identifier, 'all', revision=1)['seedSnapshot']
+        assert len(json.dumps(snap, ensure_ascii=False).encode()) <= 24000
+        assert len(snap['items']) == expected
+        if expected:
+            assert snap['items'][0]['role'] == 'user'
+        if name != 'orphan':
+            assert snap['truncated']
+
+
+def test_revision_profile_guards_and_atomic_blank_parent(store, monkeypatch):
+    origin = 'http://localhost:7860'
+    api = TestClient(web.app, base_url=origin, headers={'Origin': origin})
+    path = '/api/conversations/shared_main'
+    assert api.post(path + '/derive', json=dict(turns=1)).status_code == 422
+    assert api.post(path + '/derive', json=dict(turns=1, revision=2)).status_code == 409
+    side = store.derive('shared_main', 1, revision=1)
+    payload = dict(sideId=side['id'], revision=1, text='old')
+    assert api.post(path + '/injections', json={**payload, 'sideRevision': 2}).status_code == 409
+    monkeypatch.setattr(web, 'profile_exists', lambda name: False)
+    assert api.post(path + '/injections', json=payload).status_code == 409
+    assert api.post(path + '/derive', json=dict(turns=1, revision=1)).status_code == 409
+    parent = dict(id='shared_blank', title='blank', created=1, persona='gone')
+    path = '/api/conversations/shared_blank/derive'
+    assert api.post(path, json=dict(turns=1, revision=0, newParent=parent)).status_code == 409
+    with pytest.raises(Missing):
+        store.get(parent['id'])
+    parent.pop('persona')
+    child = api.post(path, json=dict(turns=1, revision=0, newParent=parent)).json()
+    assert child['parentSessionId'] == parent['id'] and store.get(parent['id'])['revision'] == 1
+
+
+def test_reject_unsafe_local_import_before_any_write(store):
+    origin = 'http://localhost:7860'
+    api = TestClient(web.app, base_url=origin, headers={'Origin': origin})
+    clean = dict(id='shared_clean', title='local', created=1, messages=[dict(role='user', content='ok')])
+    message = dict(role='user', content='ok', agentContent='hidden-return')
+    for extra in [dict(parentSessionId='local'), dict(derivedAt=1), dict(seedTurns=5),
+                  dict(pendingInjections=[]), dict(messages=[{**message, 'injectedFrom': [dict(text='secret')]}])]:
+        legacy = {**clean, 'id': 'shared_bad', 'messages': [message], **extra}
+        assert api.post('/api/conversations/import', json=[clean, legacy]).status_code == 422
+        with pytest.raises(Conflict):
+            store.create(legacy, importing=True)
+        with pytest.raises(Missing):
+            store.transfer('shared_bad', 1, None, copy=True)
+    with pytest.raises(Missing):
+        store.get('shared_clean')
+
+
+@pytest.mark.parametrize('runtime', ['codex', 'acp'])
+def test_shared_noninteractive_permission_fails_promptly(store, monkeypatch, tmp_path, runtime):
+    import asyncio
+    import sys
+    from pathlib import Path
+    from easel.harnesses import acp, codex
+    from easel.harnesses.rpc import close_sessions
+
+    audit = tmp_path / 'rpc.jsonl'
+    command = [sys.executable, str(Path(__file__).parent / 'fixtures' / 'harness_rpc.py'), runtime,
+               '--fake-mode=permission', f'--fake-audit={audit}']
+    monkeypatch.setattr(codex, 'base_command', lambda _: command)
+    monkeypatch.setattr(acp, 'acp_command', lambda _: command)
+    monkeypatch.setattr(web, '_harness_settings', lambda: dict(runtime=runtime, models={}, sandbox='read-only'))
+    monkeypatch.setattr(web, '_shared_backend', lambda *_: runtime)
+    monkeypatch.setattr(web, 'PROJECT_ROOT', tmp_path)
+    store.create(dict(id='shared_permission', title='test', created=1))
+
+    async def scenario():
+        try:
+            req = web.ChatRequest(conversationId='shared_permission', sessionId='permission', message='hi',
+                                  turnId='permission', revision=1)
+            with pytest.raises(web.HTTPException) as error:
+                await asyncio.wait_for(web.api_chat(req), 5)
+            assert error.value.status_code == 502 and '流式对话' in error.value.detail
+            assert 'permission-request' in audit.read_text()
+        finally:
+            await close_sessions()
+    asyncio.run(scenario())

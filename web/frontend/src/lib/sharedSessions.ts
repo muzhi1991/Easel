@@ -1,3 +1,4 @@
+import { missingDetails } from './sessionHistory';
 import type { ChatSession } from './store';
 import { loadSessions, MIGRATED_KEY } from './store';
 import { cacheSummaries, cacheMessagePage, removeCachedSession, readCachedSummaries } from './historyCache';
@@ -15,7 +16,7 @@ async function request<T>(path = '', method = 'GET', body?: unknown): Promise<T>
   return response.json() as Promise<T>;
 }
 const summarySession = (summary: Omit<ChatSession, 'messages'>): ChatSession => ({ ...summary, messages: [],
-  messageStart: 0, historyLoaded: summary.messageCount === 0 && !summary.parentSessionId && !summary.pendingInjectionCount });
+  messageStart: 0, historyLoaded: summary.messageCount === 0 && !missingDetails(summary) });
 let listSequence = 0;
 export const loadSharedSessions = async () => {
   const sequence = ++listSequence;
@@ -50,7 +51,13 @@ export const deleteSharedSession = async (s: ChatSession) => {
 
 /** This runs only after an explicit click in the browser chosen for migration. */
 export async function importLocalSessions(): Promise<number> {
-  const local = loadSessions().filter((s) => s.messages.length > 0);
+  const records = loadSessions();
+  const sideFields = ['parentSessionId', 'derivedAt', 'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount'];
+  if (records.some(s => sideFields.some(field => Object.hasOwn(s, field)) ||
+      s.messages.some(m => m && Object.hasOwn(m, 'injectedFrom')))) {
+    throw new Error('发现旧版旁路会话或带回结论，无法安全导入。原记录已保留在本机。');
+  }
+  const local = records.filter(s => s.messages.length > 0);
   if (!local.length) return 0;
   // If backup cannot be written, abort before uploading anything.
   const raw = localStorage.getItem('easel_sessions') || '[]';
@@ -79,8 +86,10 @@ export async function transferSharedSession(session: ChatSession, persona: strin
   return saved;
 }
 
-export async function deriveSharedSession(parentId: string, turns: number | 'all') {
-  const side = await request<ChatSession>(`/${encodeURIComponent(parentId)}/derive`, 'POST', { turns });
+export async function deriveSharedSession(parent: ChatSession, turns: number | 'all') {
+  const side = await request<ChatSession>(`/${encodeURIComponent(parent.id)}/derive`, 'POST', {
+    turns, revision: parent.revision || 0, newParent: parent.revision ? undefined : parent,
+  });
   await cacheSummaries([side], false);
   await cacheMessagePage(side);
   return { ...side, historyLoaded: true };
@@ -97,8 +106,8 @@ async function updateQueue(parent: ChatSession, path: string, body?: object) {
   return summary;
 }
 
-export const enqueueSharedInjection = (parent: ChatSession, sideId: string, text: string) =>
-  updateQueue(parent, '', { revision: parent.revision, sideId, text });
+export const enqueueSharedInjection = (parent: ChatSession, side: ChatSession, text: string) =>
+  updateQueue(parent, '', { revision: parent.revision, sideId: side.id, sideRevision: side.revision, text });
 
 export const removeSharedInjection = (parent: ChatSession, injectionId: string) =>
   updateQueue(parent, `/${encodeURIComponent(injectionId)}?revision=${parent.revision}`);

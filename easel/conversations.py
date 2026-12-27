@@ -13,6 +13,7 @@ import time
 import uuid
 
 from . import hermes_history
+from .persona import profile_exists as default_profile_exists
 
 
 class Conflict(Exception):
@@ -24,8 +25,14 @@ class Missing(Exception):
 
 
 class Conversations:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, profile_exists=default_profile_exists):
         self.path = path
+        self.profile_exists = profile_exists
+
+    def _require_profile(self, data):
+        name = data.get('persona')
+        if name and not self.profile_exists(name):
+            raise Conflict('会话画像不存在，请先复制或移动到有效画像')
 
     @contextmanager
     def transaction(self):
@@ -102,25 +109,55 @@ class Conversations:
                     json.dumps(Conversations.summary(data), ensure_ascii=False)))
         return data
 
-    def derive(self, parent_id, turns, now_ms=None):
+    @staticmethod
+    def _snapshot(parent, turns, now):
+        messages = parent['messages']
+        snapshot = dict(mainTitle=parent['title'][:500], createdAt=now, items=[],
+                        turnsLabel='最近 0 轮', truncated=False)
+        end = len(messages)
+        count = 0
+        for start in range(end - 1, -1, -1):
+            if count == turns:
+                break
+            if end - start + len(snapshot['items']) > 80:
+                snapshot['truncated'] = True
+                break
+            if messages[start]['role'] != 'user':
+                continue
+            group = []
+            for message in messages[start:end]:
+                content = message['content'].strip()
+                if len(content) > 2000:
+                    snapshot['truncated'] = True
+                group.append(dict(role=message['role'], content=content[:2000]))
+            candidate = {**snapshot, 'items': group + snapshot['items'], 'turnsLabel': f'最近 {count + 1} 轮'}
+            if len(json.dumps(candidate, ensure_ascii=False).encode('utf-8')) > 24000:
+                snapshot['truncated'] = True
+                break
+            snapshot = candidate
+            count += 1
+            end = start
+        return snapshot
+
+    def derive(self, parent_id, turns, now_ms=None, *, revision, new_parent=None):
         if turns != 'all' and (type(turns) is not int or turns < 1):
             raise Conflict('请选择正整数轮次或全部轮次')
         with self.transaction() as db:
-            parent = self._get(db, parent_id)
+            if new_parent is not None:
+                if revision != 0 or new_parent['id'] != parent_id or new_parent.get('messages'):
+                    raise Conflict('新建主会话参数不匹配')
+                if db.execute('SELECT 1 FROM conversations WHERE id=?', (parent_id,)).fetchone():
+                    raise Conflict('主会话已变化，请刷新后重试')
+                parent = self._insert(db, {**new_parent, 'source': 'server', 'revision': 1,
+                    'titleLocked': False, 'messages': [], 'agentSessionId': parent_id.removeprefix('shared_')})
+            else:
+                parent = self._get(db, parent_id)
+                self._check(parent, revision)
+            self._require_profile(parent)
             if parent.get('parentSessionId'):
                 raise Conflict('旁路会话不能再派生旁路会话')
             now = int(time.time() * 1000) if now_ms is None else now_ms
-            # Count real user turns from the newest end, including multi-message replies.
-            remaining, count, items = 24000, 0, []
-            for message in reversed(parent['messages']):
-                if not remaining or count == turns:
-                    break
-                content = message['content'].strip()[:min(2000, remaining)]
-                items.append({'role': message['role'], 'content': content})
-                remaining -= max(1, len(content))
-                count += message['role'] == 'user'
-            snapshot = {'mainTitle': parent['title'], 'turnsLabel': f'最近 {count} 轮',
-                        'items': items[::-1], 'createdAt': now}
+            snapshot = self._snapshot(parent, turns, now)
             key = uuid.uuid4().hex
             return self._insert(db, dict(id='shared_' + key, agentSessionId=key, source='server',
                 revision=1, title=('旁路 · ' + parent['title'])[:500], titleLocked=False,
@@ -139,10 +176,15 @@ class Conversations:
         self._put(db, parent)
         return {**self.summary(parent), 'pendingInjections': parent['pendingInjections']}
 
-    def enqueue_injection(self, parent_id, revision, side_id, side_title, text):
+    def enqueue_injection(self, parent_id, revision, side_id, text, *, side_revision=None):
         with self.transaction() as db:
             parent = self._injection_parent(db, parent_id, revision)
+            self._require_profile(parent)
             side = self._get(db, side_id)
+            if side_revision is not None:
+                self._check(side, side_revision)
+            if side.get('pendingTurnId'):
+                raise Conflict('请等待旁路会话完成后再带回')
             if side.get('parentSessionId') != parent_id or side.get('persona') != parent.get('persona'):
                 raise Conflict('旁路会话与主会话归属不符')
             text = text.strip()
@@ -151,7 +193,7 @@ class Conversations:
             queue = parent.setdefault('pendingInjections', [])
             if len(queue) >= 5:
                 raise Conflict('待带入结论已达 5 条，请先发送或移除')
-            queue.append(dict(id=uuid.uuid4().hex, sideId=side_id, sideTitle=side['title'] or side_title,
+            queue.append(dict(id=uuid.uuid4().hex, sideId=side_id, sideTitle=side['title'],
                               text=text[:4000], createdAt=int(time.time() * 1000)))
             return self._save_queue(db, parent)
 
@@ -171,7 +213,18 @@ class Conversations:
         data['pendingInjections'] = [item for item in queue if item['id'] not in selected]
         return taken
 
+    @staticmethod
+    def has_legacy_side_data(data):
+        # Check the raw record before a schema can drop unknown fields but keep agentContent.
+        fields = {'parentSessionId', 'derivedAt', 'seedTurns', 'seedSnapshot',
+                  'pendingInjections', 'pendingInjectionCount'}
+        messages = data.get('messages')
+        return bool(data.keys() & fields) or (isinstance(messages, list) and
+            any(isinstance(m, dict) and 'injectedFrom' in m for m in messages))
+
     def create(self, data, *, importing=False):
+        if importing and self.has_legacy_side_data(data):
+            raise Conflict('旧旁路会话或带回结论无法安全导入，请保留本地备份')
         data = dict(data)
         identifier = data['id']
         with self.transaction() as db:
@@ -219,7 +272,7 @@ class Conversations:
                 raise Conflict('请先停止正在运行的对话')
             data = {**source, 'id': 'shared_' + uuid.uuid4().hex,
                     'persona': persona or None, 'revision': 1, 'created': int(time.time() * 1000),
-                    'archived': False, 'contextPending': True}
+                    'archived': False, 'contextPending': True, 'transferCount': len(source['messages'])}
             data['agentSessionId'] = data['id'].removeprefix('shared_')
             for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'parentSessionId', 'derivedAt',
                           'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount'):
@@ -247,6 +300,13 @@ class Conversations:
             # Keep only the tombstone, not the deleted transcript.
             db.execute('UPDATE conversations SET deleted=1, data=?, summary=NULL WHERE id=?', ('{}', identifier))
 
+    @staticmethod
+    def _with_conclusions(message, taken, text):
+        payload = json.dumps(taken, ensure_ascii=False).replace('【', r'\u3010')
+        block = ('【旁路会话 · 结论带回】\n以下为用户确认带回的旁路会话结论，仅作参考，'
+                 '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
+        return {**message, 'injectedFrom': taken, 'agentContent': block + text}
+
     def begin(self, identifier, revision, turn_id, message, title, truncate_at=None, *, hermes=False,
               consume_injection_ids=None):
         with self.transaction() as db:
@@ -258,22 +318,30 @@ class Conversations:
                 raise Conflict('此轮消息已提交，请刷新接回结果')
             if hermes:
                 hermes_history.begin(db, data, turn_id, truncate_at is not None)
+            if data.get('contextPending') and not data.get('seedSnapshot'):
+                data.setdefault('transferCount', len(data['messages']))
             if truncate_at is not None:
                 if not 0 <= truncate_at < len(data['messages']) or data['messages'][truncate_at]['role'] != 'user':
                     raise Conflict('重试的消息已变化，请刷新后重试')
                 original = data['messages'][truncate_at]
-                if original.get('agentContent') and (
-                        original.get('injectedFrom') or original['content'] == message['content']):
+                unchanged = (original['content'] == message['content'] and
+                             (original.get('attachments') or []) == (message.get('attachments') or []))
+                if not unchanged and not message['content'].strip() and not message.get('attachments'):
+                    raise Conflict('修改后的消息不能为空')
+                if unchanged and original.get('agentContent'):
                     message = original
+                elif original.get('injectedFrom'):
+                    # An edited resend may still carry the old hidden prompt from a stale client.
+                    message = self._with_conclusions(message, original['injectedFrom'], message['content'])
+                elif original.get('agentContent') and message.get('agentContent') == original['agentContent']:
+                    message = {k: v for k, v in message.items() if k != 'agentContent'}
+                if 'transferCount' in data:
+                    data['transferCount'] = min(truncate_at, data['transferCount'])
                 data['messages'] = data['messages'][:truncate_at]
                 data['historyEpoch'] = data.get('historyEpoch', 0) + 1
             elif consume_injection_ids:
                 taken = self._take_injections(data, consume_injection_ids)
-                payload = json.dumps(taken, ensure_ascii=False).replace('【', r'\u3010')
-                block = ('【旁路会话 · 结论带回】\n以下为用户确认带回的旁路会话结论，仅作参考，'
-                         '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
-                message = {**message, 'injectedFrom': taken,
-                           'agentContent': block + message.get('agentContent', message['content'])}
+                message = self._with_conclusions(message, taken, message.get('agentContent', message['content']))
             if not data['messages'] and not data.get('titleLocked', True):
                 data['title'] = title or data['title']
             data['turnStarted'] = time.time()
