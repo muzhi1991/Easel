@@ -861,13 +861,32 @@ def test_side_seed_survives_temporarily_unreadable_attachment(sandbox, monkeypat
     third = send('third')
     assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(calls[-1])
     assert 'answer-2' in str(calls[-1])
-    assert third[:2] == first and str(third).count('source-marker') == 1
+    assert third[:2] == [{**first[0], '_sharedUnverified': True}, first[1]]
+    assert str(third).count('source-marker') == 1
+
+    def legacy(turn):
+        response = sandbox.post('/api/chat', json=dict(sessionId=agent, message=turn, turnId=turn))
+        assert response.status_code == 200, response.text
+        assert all(set(m) == {'role', 'content'} for m in calls[-1])
+        return json.loads(disk.read_text())
+
+    local = legacy('local-only')
+    assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(calls[-1])
+    assert 'answer-2' in str(calls[-1]) and local[:2] == third[:2]
     missing.rename(file)
+    # A local client cannot lift the quarantine on its own.
+    legacy('local-again')
+    assert 'local-only' in str(calls[-1]) and 'first attachment bytes' not in str(calls[-1])
     fourth = send('fourth')
-    assert fourth[:2] == first and len(fourth) == 8
+    assert fourth[:2] == first and len(fourth) == 12
+    assert 'local-only' in str(fourth) and 'local-only' not in str(calls[-1])
     assert 'first attachment bytes' in str(calls[-1]) and 'answer-1' in str(calls[-1])
     assert 'answer-2' in str(calls[-1]) and 'answer-3' in str(calls[-1])
+    legacy('after-validation')
+    assert 'first attachment bytes' in str(calls[-1]) and 'local-only' in str(calls[-1])
     file.write_text('different bytes')
+    legacy('before-next-shared-validation')
+    assert 'first attachment bytes' not in str(calls[-1])
     fifth = send('fifth')
     assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(fifth)
 
@@ -895,3 +914,19 @@ def test_partial_tags_cannot_claim_legacy_match(sandbox, monkeypatch, fields):
             disk.write_text(json.dumps(pair))
     assert calls[-1] == ['new']
     assert json.loads(disk.read_text())[:2] == pair
+
+
+@pytest.mark.parametrize('position, marker', [
+    (0, {'_sharedTurn': ''}), (0, {'_sharedTurn': 'bad id'}), (0, {'_sharedTurn': 4}),
+    (1, {'_sharedIndex': 0}), (1, {'_sharedTime': 123}), (1, {'_sharedTurn': 'old'}),
+    (1, {'_sharedTurn': ''}), (1, {'_sharedTurn': 'bad/id'}), (1, {'_sharedUnverified': True}),
+])
+def test_corrupt_pair_markers_never_fall_back_to_legacy(position, marker):
+    pair = [dict(role='user', content='same'), dict(role='assistant', content='same reply')]
+    messages = [{**pair[0], 'timestamp': 123}, pair[1], dict(role='user', content='next')]
+    if not position:
+        pair[0].update(_sharedIndex=0, _sharedTime=123)
+    pair[position].update(marker)
+    retained, persisted = direct_api._shared_history(pair, messages, '', None, None)
+    assert retained == [] and persisted == pair
+    assert list(direct_api._legacy_history(pair, None)) == []

@@ -4182,6 +4182,27 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
                                   seed=hermes_history.seed_background(shared.get('seedSnapshot')),
                                   background=_shared_background(shared, 'api'),
                                   legacy_attachments=lambda row: _legacy_direct_attachments(req, row))
+        else:
+            # A failed shared request cannot persist a quarantine marker. Check
+            # inline shared attachments here too, even on the old client path.
+            transcript = None
+
+            def verify_attachment(user):
+                nonlocal transcript
+                if transcript is None:
+                    try:
+                        transcript = _conversations().get('shared_' + sk)['messages']
+                    except ConversationMissing:
+                        transcript = []
+                index = user['_sharedIndex']
+                if index >= len(transcript):
+                    return False
+                row = transcript[index]
+                return (row['role'] == 'user' and row.get('timestamp') == user['_sharedTime']
+                        and bool(row.get('attachments'))
+                        and _legacy_direct_attachments(req, row) == user['content'][1:])
+
+            direct_options['verify_attachment'] = verify_attachment
         naming_token = next((token for token, binding in _NAMING_TURNS.items()
                              if binding['id'] == req.conversationId and binding['turn'] == req.turnId), None)
         if naming_token:
