@@ -6,13 +6,14 @@ import { observeMobileViewport } from '../lib/mobileViewport';
 const MOBILE_QUERY = '(max-width: 768px), (max-width: 1023px) and (pointer: coarse)';
 
 /** One navigation tree: persistent on desktop, modal drawer on narrow screens. */
-export default function ResponsiveShell({ title, persona, navigation, onNewChat, panelOpen, onClosePanel, children }: {
+export default function ResponsiveShell({ title, persona, navigation, onNewChat, panelOpen, onClosePanel, notices, children }: {
   panelOpen: boolean;
   onClosePanel: () => void;
   title: string;
   persona: string;
   navigation: (close: () => void) => ReactNode;
   onNewChat: () => void;
+  notices: ReactNode;
   children: ReactNode;
 }) {
   const [mobile, setMobile] = useState(() => matchMedia(MOBILE_QUERY).matches);
@@ -95,6 +96,9 @@ export default function ResponsiveShell({ title, persona, navigation, onNewChat,
       <button className="mobile-nav-close mobile-icon-button" aria-label="关闭导航" onClick={close}>×</button>
       {navigation(close)}
     </div>
-    <main className="main-content" inert={mobile && open}>{children}</main>
+    <main className="main-content" inert={mobile && open}>
+      <div style={{ display: 'contents' }} inert={mobile && panelOpen}>{notices}</div>
+      {children}
+    </main>
   </div>;
 }

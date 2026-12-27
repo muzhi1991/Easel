@@ -46,7 +46,7 @@ def test_snapshot_uses_full_history_and_stays_separate(store):
     store.delete('shared_main', 2)
     assert store.page(side['id'])['seedSnapshot'] == snapshot
     with pytest.raises(Missing):
-        store.enqueue_injection('shared_main', 2, side['id'], '结论')
+        store.enqueue_injection('shared_main', 2, side['id'], '结论', side_revision=1)
 
 
 def test_general_mode_and_snapshot_limits(store):
@@ -64,12 +64,12 @@ def test_queue_limits_ownership_and_remove(store):
     other = store.transfer('shared_main', 1, '作者', copy=True)
     for parent, text in [(other, 'wrong'), (side, 'wrong'), (store.get('shared_main'), '  ')]:
         with pytest.raises(Conflict):
-            store.enqueue_injection(parent['id'], 1, side['id'], text)
+            store.enqueue_injection(parent['id'], 1, side['id'], text, side_revision=1)
     for i in range(5):
-        result = store.enqueue_injection('shared_main', 1+i, side['id'], '   ' + 'a' * 4100)
+        result = store.enqueue_injection('shared_main', 1+i, side['id'], '   ' + 'a' * 4100, side_revision=1)
         assert result['pendingInjectionCount'] == i+1 and 'messages' not in result
     with pytest.raises(Conflict):
-        store.enqueue_injection('shared_main', 6, side['id'], 'overflow')
+        store.enqueue_injection('shared_main', 6, side['id'], 'overflow', side_revision=1)
     queue = store.page('shared_main')['pendingInjections']
     assert len(queue) == 5 and queue[0]['text'] == 'a' * 4000 and queue[0]['sideTitle'] == side['title']
     with pytest.raises(Conflict):
@@ -80,7 +80,7 @@ def test_queue_limits_ownership_and_remove(store):
 def test_atomic_subset_retry_and_transfer(store):
     side = store.derive('shared_main', 5, revision=1)
     for rev in (1, 2):
-        store.enqueue_injection('shared_main', rev, side['id'], f'  conclusion-{rev} ')
+        store.enqueue_injection('shared_main', rev, side['id'], f'  conclusion-{rev} ', side_revision=1)
     queue = store.page('shared_main')['pendingInjections']
     first, second = [item['id'] for item in queue]
     msg = dict(role='user', content='visible', agentContent='actual')
@@ -110,7 +110,7 @@ def test_atomic_subset_retry_and_transfer(store):
 
 def test_concurrent_clients_consume_once(store):
     side = store.derive('shared_main', 1, revision=1)
-    result = store.enqueue_injection('shared_main', 1, side['id'], 'text')
+    result = store.enqueue_injection('shared_main', 1, side['id'], 'text', side_revision=1)
     def send(turn):
         try:
             store.begin('shared_main', 2, turn, dict(role='user', content='now'), '',
@@ -127,8 +127,8 @@ def test_routes_and_missing_persona_rejection(store, monkeypatch):
     origin = 'http://localhost:7860'
     api = TestClient(web.app, base_url=origin, headers={'Origin': origin})
     path = '/api/conversations/shared_main'
-    side = api.post(path + '/derive', json={'turns': 'all', 'revision': 1}).json()
-    queue = api.post(path + '/injections', json=dict(sideId=side['id'], revision=1, text='test')).json()
+    side = api.post(path + '/derive', json={'turns': 'all', 'revision': 1}).json()['side']
+    queue = api.post(path + '/injections', json=dict(sideId=side['id'], revision=1, sideRevision=1, text='test')).json()
     key = queue['pendingInjections'][0]['id']
     monkeypatch.setattr(web, 'profile_exists', lambda _: False)
     monkeypatch.setattr(web, '_shared_backend', lambda *_: 'openclaw')
@@ -194,7 +194,12 @@ def test_revision_profile_guards_and_atomic_blank_parent(store, monkeypatch):
     assert api.post(path + '/derive', json=dict(turns=1, revision=2)).status_code == 409
     side = store.derive('shared_main', 1, revision=1)
     payload = dict(sideId=side['id'], revision=1, text='old')
-    assert api.post(path + '/injections', json={**payload, 'sideRevision': 2}).status_code == 409
+    assert api.post(path + '/injections', json=payload).status_code == 422
+    payload['sideRevision'] = side['revision']
+    updated = store.patch(side['id'], side['revision'], {'title': 'changed in another window'})
+    assert api.post(path + '/injections', json=payload).status_code == 409
+    assert store.page('shared_main')['pendingInjections'] == []
+    payload['sideRevision'] = updated['revision']
     monkeypatch.setattr(web, 'profile_exists', lambda name: False)
     assert api.post(path + '/injections', json=payload).status_code == 409
     assert api.post(path + '/derive', json=dict(turns=1, revision=1)).status_code == 409
@@ -205,7 +210,8 @@ def test_revision_profile_guards_and_atomic_blank_parent(store, monkeypatch):
         store.get(parent['id'])
     parent.pop('persona')
     child = api.post(path, json=dict(turns=1, revision=0, newParent=parent)).json()
-    assert child['parentSessionId'] == parent['id'] and store.get(parent['id'])['revision'] == 1
+    assert child['side']['parentSessionId'] == parent['id']
+    assert child['parent'] == store.summary(store.get(parent['id']))
 
 
 def test_reject_unsafe_local_import_before_any_write(store):

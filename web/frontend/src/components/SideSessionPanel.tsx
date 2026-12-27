@@ -1,4 +1,5 @@
 import { useState, useRef, useLayoutEffect, type ReactNode } from 'react';
+import type { ChatDraft } from './ChatPage';
 import type { ChatSession, StreamState } from '../lib/store';
 import { buildBringBackDraft, sideTitle } from '../lib/side-session';
 import { IconSideSession, IconArrowLeft, IconPlus } from './icons';
@@ -14,10 +15,11 @@ interface SideSessionPanelProps {
   children?: ReactNode;
   readOnly: boolean;
   canBring: boolean;
-  conclusion?: string;
-  onEdit: (value?: string) => void;
+  conclusion?: ChatDraft['conclusion'];
+  bringing: boolean;
+  onEdit: (value?: ChatDraft['conclusion']) => void;
   historyError?: string;
-  onBringBack: (sideId: string, summary: string) => Promise<boolean>;
+  onBringBack: () => Promise<boolean>;
   onDeleteSide: (sideId: string) => void;
 }
 
@@ -29,14 +31,13 @@ function pendingQuestionCount(stream?: StreamState): number {
 }
 
 export default function SideSessionPanel({
-  mainSession, sideSessions, openSideId, streams, historyError, readOnly, canBring, conclusion, onEdit,
+  mainSession, sideSessions, openSideId, streams, historyError, readOnly, canBring, conclusion, bringing, onEdit,
   onClose, onSelectSide, onDerive, onBringBack, onDeleteSide, children,
 }: SideSessionPanelProps) {
   const [granOpen, setGranOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [bringFailed, setBringFailed] = useState(false);
   const bringOpen = conclusion !== undefined;
-  const draft = conclusion ?? '';
+  const draft = conclusion?.text ?? '';
   const [brought, setBrought] = useState<string | null>(null);  // 已带回过的旁路会话 id（提示用）
   const draftRef = useRef<HTMLTextAreaElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -46,24 +47,20 @@ export default function SideSessionPanel({
   }, []);
 
   const side = openSideId ? sideSessions.find((s) => s.id === openSideId) || null : null;
+  const stale = !!conclusion && conclusion.sideRevision !== side?.revision;
   // 打开带回表单：预填确定性草稿
   const openBringForm = () => {
-    if (!side) return;
+    if (!side?.revision || !canBring) return;
     setBringFailed(false);
-    onEdit(buildBringBackDraft(side));
+    onEdit({ text: buildBringBackDraft(side), sideRevision: side.revision });
     requestAnimationFrame(() => draftRef.current?.focus());
   };
 
   const confirmBringBack = async () => {
-    if (!side || !canBring || saving || !draft.trim()) return;
-    setSaving(true);
+    if (!side || !canBring || stale || bringing || !draft.trim()) return;
     setBringFailed(false);
-    try {
-      if (await onBringBack(side.id, draft.trim())) {
-        onEdit(undefined);
-        setBrought(side.id);
-      } else setBringFailed(true);
-    } finally { setSaving(false); }
+    if (await onBringBack()) setBrought(side.id);
+    else setBringFailed(true);
   };
 
   if (!side) {
@@ -140,14 +137,18 @@ export default function SideSessionPanel({
       {bringOpen && (
         <div className="ssp-bring">
           <div className="ssp-bring-label">带回内容（可编辑，默认取最近回复，最多 4000 字）：</div>
-          <textarea ref={draftRef} className="ssp-bring-text" disabled={saving} value={draft}
-            onChange={(e) => onEdit([...e.target.value].slice(0, 4000).join(''))} rows={6} />
+          <textarea ref={draftRef} className="ssp-bring-text" value={draft}
+            onChange={(e) => onEdit({ ...conclusion, text: [...e.target.value].slice(0, 4000).join('') })} rows={6} />
+          {stale && <div role="alert" className="ssp-error">
+            旁路会话已更新，请核对最新回复后再带回。
+            <button disabled={!canBring || bringing} onClick={openBringForm}>用最新回复替换草稿</button>
+          </div>}
           {bringFailed && !historyError && <div className="ssp-error" role="alert">
             {mainSession.pendingInjectionCount === 5 ? '待带入结论已满，请先在主会话发送或移除。' : '带回未确认，请核对主会话的待带入结论。'}
           </div>}
           <div className="ssp-bring-bar">
             <button className="ssp-bring-cancel" onClick={() => onEdit(undefined)}>不带回</button>
-            <button className="ssp-bring-ok" onClick={confirmBringBack} disabled={!canBring || saving || !draft.trim()}>带回主会话</button>
+            <button className="ssp-bring-ok" onClick={confirmBringBack} disabled={!canBring || stale || bringing || !draft.trim()}>带回主会话</button>
           </div>
         </div>
       )}

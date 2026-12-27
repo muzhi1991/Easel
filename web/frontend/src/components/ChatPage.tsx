@@ -5,7 +5,7 @@ import QuestionCards from './QuestionCards';
 import BrushEntry from './BrushEntry';
 import RunRecovery from './RunRecovery';
 import type { ChatSession, ChatMessage, StreamState } from '../lib/store';
-import { historyEnd, missingBody, missingDetails } from '../lib/sessionHistory';
+import { historyEnd, isLegacySide, missingBody, missingDetails } from '../lib/sessionHistory';
 import { uploadFiles, adoptOversize } from '../lib/api';
 import type { UploadedFile, ThinkingLevel } from '../lib/api';
 import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
@@ -13,7 +13,8 @@ import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFi
 export interface ChatDraft {
   text: string;
   files: UploadedFile[];
-  conclusion?: string;
+  conclusion?: { text: string; sideRevision: number };
+  bringing?: boolean;
 }
 
 interface ChatPageProps {
@@ -58,7 +59,9 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+  const legacySide = isLegacySide(session);
+  const readOnly = offline || legacySide;
   const input = draft?.text ?? '';
   const attachments = draft?.files ?? [];
   const setInput = (value: string) => updateDraft(d => ({ ...d, text: value }));
@@ -85,7 +88,7 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
     && (!session.historyLoaded || missingBody(session));
   const needsDetails = missingDetails(session);
   const missingLatest = waitingForHistory || (session.source === 'server' && historyEnd(session) < (session.messageCount || 0));
-  const isEmpty = !session.parentSessionId && !session.pendingInjectionCount && !waitingForHistory && session.messages.length === 0 && !isStreaming;
+  const isEmpty = !legacySide && !session.parentSessionId && !session.pendingInjectionCount && !waitingForHistory && session.messages.length === 0 && !isStreaming;
 
   useEffect(() => {
     fetch('/api/upload/limits').then((r) => r.json())
@@ -239,7 +242,7 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
           onKeyDown={handleKeyDown}
           onPaste={onPaste}
           rows={1}
-          autoFocus={hero && !window.matchMedia('(max-width: 767px), (max-width: 1023px) and (pointer: coarse)').matches}
+          autoFocus={hero && !window.matchMedia('(max-width: 768px), (max-width: 1023px) and (pointer: coarse)').matches}
         />
       </div>
       <input ref={fileInputRef} type="file" multiple hidden
@@ -313,6 +316,11 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
   return (
     <div className="chat-page">
       {navigation}
+      {legacySide && <div className="history-notice" role="status">旧版本地旁路记录仅供查看和复制，无法安全迁移或继续发送。</div>}
+      {legacySide && !!session.pendingInjections?.length && <details className="seed-card">
+        <summary>本地待带入结论（只读）</summary>
+        {session.pendingInjections.map((item, i) => <p key={item.id || i}>{item.text}</p>)}
+      </details>}
       {session.seedSnapshot && <details className="seed-card">
         <summary className="seed-card-title">交接上下文 · {session.seedSnapshot.mainTitle} · {session.seedSnapshot.turnsLabel}{session.seedSnapshot.truncated && '（已截断）'}</summary>
         <div className="seed-card-body">
@@ -381,7 +389,7 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
                 const prevUser = pi >= 0 && session.messages[pi]?.role === 'user' ? session.messages[pi] : null;
                 actions = {
                   onCopy: copy,
-                  onRename: () => onRename((session.messageStart || 0) + i, msg.artifactTitle),
+                  onRename: legacySide ? undefined : () => onRename((session.messageStart || 0) + i, msg.artifactTitle),
                   onRetry: (isLastFinal && prevUser)
                     ? () => onResend(pi, prevUser.content, prevUser.attachments, prevUser.agentContent)
                     : undefined,
@@ -399,21 +407,21 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
                 stillWorking={live ? stream!.stillWorking : ''}
                 actions={actions}
               />
-              {!live && msg.questions && <QuestionCards questions={msg.questions} onDone={onQuestionAnswered} onClosed={onQuestionClosed} />}
+              {!legacySide && !live && msg.questions && <QuestionCards questions={msg.questions} onDone={onQuestionAnswered} onClosed={onQuestionClosed} />}
               </div>
             );
           })}
           {isStreaming && (stream!.questions?.length ?? 0) > 0 && (
             <QuestionCards questions={stream!.questions || []} onDone={(qid) => onQuestionAnswered?.(qid)} onClosed={onQuestionClosed} />
           )}
-          {session.pendingTurnId && !waitingForHistory && !liveOutput && (
+          {!legacySide && session.pendingTurnId && !waitingForHistory && !liveOutput && (
             <RunRecovery key={`${session.pendingTurnId}:${stream?.recovery ?? 'new'}`}
               turnId={session.pendingTurnId} streaming={isStreaming && stream?.recovery !== 'manual'} />
           )}
         </div>
       </div>
 
-      <div className="chat-input-area">
+      {!legacySide && <div className="chat-input-area">
         <div className="chat-input-inner">
           {!!session.pendingInjections?.length && <div className="chat-injection-bar">
             <span className="chat-injection-label">待带入结论 · 随下次提问发送</span>
@@ -430,7 +438,7 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
           </div>}
           {inputBox(false)}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

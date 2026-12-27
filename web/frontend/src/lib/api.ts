@@ -795,11 +795,11 @@ export function submitLoginSms(platform: string, code: string, persona = ''): Pr
 }
 
 /** 用户显式停止：终止后端正在跑的对话 agent，释放会话锁，令下一句能立刻发。 */
-export function stopChat(sessionId: string): Promise<{ stopped: boolean }> {
+export function stopChat(sessionId: string, turnId?: string): Promise<{ stopped: boolean }> {
   return request('/api/chat/stop', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId: agentSessionId(sessionId) }),
+    body: JSON.stringify({ sessionId: agentSessionId(sessionId), turnId }),
   });
 }
 

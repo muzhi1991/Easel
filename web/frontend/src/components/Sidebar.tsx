@@ -22,6 +22,7 @@ interface SidebarProps {
   onPersonaChange: (persona: string) => void;
   onNewProfile: () => void;
   sessions: ChatSession[];
+  draftSessionIds: Set<string>;
   onImportLocal: () => void;
   activeSessionId: string | null;
   onSessionSelect: (id: string) => void;
@@ -54,6 +55,7 @@ export default function Sidebar({
   onPersonaChange,
   onNewProfile,
   sessions,
+  draftSessionIds,
   onImportLocal,
   activeSessionId,
   onSessionSelect,
@@ -75,7 +77,7 @@ export default function Sidebar({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const parentIds = new Set(visible.filter(s => !s.archived).map(s => s.parentSessionId));
   const { roots, children } = groupVisibleSessions(visible.filter(s => !s.archived &&
-    (s.parentSessionId || parentIds.has(s.id) || (s.pendingInjectionCount || s.pendingInjections?.length || 0) > 0 || (s.messageCount ?? s.messages.length) > 0 || s.id === activeSessionId)));
+    (draftSessionIds.has(s.id) || s.parentSessionId || parentIds.has(s.id) || (s.pendingInjectionCount || s.pendingInjections?.length || 0) > 0 || (s.messageCount ?? s.messages.length) > 0 || s.id === activeSessionId)));
   const currentParent = visible.find(s => s.id === activeSessionId)?.parentSessionId;
   const isOpen = (id: string) => id === currentParent || expanded[id];
   const archived = visible.filter((s) => s.archived);

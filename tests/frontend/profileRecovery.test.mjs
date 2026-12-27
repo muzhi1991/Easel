@@ -68,7 +68,7 @@ for (const scenario of [
     let saved, sent;
     const send = runInNewContext(callback('sendUserAndStream'), {
       historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError() {},
-    useCallback: fn => fn, selectedPersona: scenario.persona || '',
+      ...historyExports, useCallback: fn => fn, selectedPersona: scenario.persona || '',
       personas: scenario.catalog, personasLoaded: scenario.loaded, availablePersona: personaExports.availablePersona,
       sessionsRef: { current: [old, other] }, streamCtl: { current: {} }, streamAcc: { current: {} },
       setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},

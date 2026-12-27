@@ -1,4 +1,4 @@
-import { missingDetails } from './sessionHistory';
+import { isLegacySide, missingDetails } from './sessionHistory';
 import type { ChatSession } from './store';
 import { loadSessions, MIGRATED_KEY } from './store';
 import { cacheSummaries, cacheMessagePage, removeCachedSession, readCachedSummaries } from './historyCache';
@@ -52,9 +52,7 @@ export const deleteSharedSession = async (s: ChatSession) => {
 /** This runs only after an explicit click in the browser chosen for migration. */
 export async function importLocalSessions(): Promise<number> {
   const records = loadSessions();
-  const sideFields = ['parentSessionId', 'derivedAt', 'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount'];
-  if (records.some(s => sideFields.some(field => Object.hasOwn(s, field)) ||
-      s.messages.some(m => m && Object.hasOwn(m, 'injectedFrom')))) {
+  if (records.some(isLegacySide)) {
     throw new Error('发现旧版旁路会话或带回结论，无法安全导入。原记录已保留在本机。');
   }
   const local = records.filter(s => s.messages.length > 0);
@@ -87,12 +85,14 @@ export async function transferSharedSession(session: ChatSession, persona: strin
 }
 
 export async function deriveSharedSession(parent: ChatSession, turns: number | 'all') {
-  const side = await request<ChatSession>(`/${encodeURIComponent(parent.id)}/derive`, 'POST', {
+  type Derivation = { side: ChatSession; parent: Omit<ChatSession, 'messages'> };
+  const { side, parent: summary } = await request<Derivation>(`/${encodeURIComponent(parent.id)}/derive`, 'POST', {
     turns, revision: parent.revision || 0, newParent: parent.revision ? undefined : parent,
   });
-  await cacheSummaries([side], false);
+  const saved = summarySession(summary);
+  await cacheSummaries([side, saved], false);
   await cacheMessagePage(side);
-  return { ...side, historyLoaded: true };
+  return { side: { ...side, historyLoaded: true }, parent: saved };
 }
 
 async function updateQueue(parent: ChatSession, path: string, body?: object) {
@@ -106,8 +106,8 @@ async function updateQueue(parent: ChatSession, path: string, body?: object) {
   return summary;
 }
 
-export const enqueueSharedInjection = (parent: ChatSession, side: ChatSession, text: string) =>
-  updateQueue(parent, '', { revision: parent.revision, sideId: side.id, sideRevision: side.revision, text });
+export const enqueueSharedInjection = (parent: ChatSession, sideId: string, sideRevision: number, text: string) =>
+  updateQueue(parent, '', { revision: parent.revision, sideId, sideRevision, text });
 
 export const removeSharedInjection = (parent: ChatSession, injectionId: string) =>
   updateQueue(parent, `/${encodeURIComponent(injectionId)}?revision=${parent.revision}`);

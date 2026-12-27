@@ -88,52 +88,79 @@ def _save_history(path, history):
     temporary.replace(path)
 
 
-def _shared_prefix(history, messages, seed):
-    """Keep only complete exchanges preceding the committed SQLite turn.
+def _shared_history(history, messages, seed, legacy_attachments, retry):
+    """Select verified exchanges for dispatch, leaving unmatched legacy data intact.
 
-    The file contains successful pairs only. An absolute UI index survives gaps
-    from failed turns. For older files match the stored prompt in order.
+    SQLite includes failed turns, while older API files can contain superseded
+    attempts. Match both halves in order, without advancing on a stale answer.
     """
-    retained = []
-    cursor = 0
-    for user, answer in zip(history[::2], history[1::2]):
-        index = user.get('_sharedIndex')
-        if index is None:
+    previous = messages[:-1]  # begin() has already applied any explicit truncation
+    candidates = {}
+    if any('_sharedTime' not in user or '_sharedIndex' not in user for user in history[::2]):
+        for i, row in enumerate(previous[:-1]):
+            if row['role'] == 'user' and previous[i + 1]['role'] == 'assistant':
+                text = (row.get('agentContent') or row['content']).strip()
+                if not text and row.get('attachments'):
+                    text = '请分析这些附件'
+                candidates.setdefault((text, previous[i + 1]['content']), []).append(i)
+
+    # Walk newest first so an abandoned answer cannot claim a later, identical
+    # exchange. Only the API wire view excludes unconfirmed legacy pairs.
+    selected, persisted = [], []
+    cursor = len(previous)
+    for pos in range(len(history) - 2, -1, -2):
+        user, answer = history[pos:pos + 2]
+        if '_sharedIndex' in user and '_sharedTime' in user:
+            index = user['_sharedIndex']
+            if (type(index) is not int or index < 0 or index + 1 >= cursor
+                    or previous[index]['role'] != 'user' or previous[index + 1]['role'] != 'assistant'
+                    or user['_sharedTime'] != previous[index].get('timestamp')):
+                continue
+        else:
             payload = user['content']
             text = payload[0]['text'] if isinstance(payload, list) else payload
-            index = next((i for i in range(cursor, len(messages) - 1)
-                          if messages[i]['role'] == 'user' and
-                          text.removeprefix(seed) == (messages[i].get('agentContent') or
-                                                      messages[i]['content']).strip()), None)
-        if index is None or index < cursor or index + 1 >= len(messages) - 1:
-            break
-        if (messages[index]['role'] != 'user' or messages[index + 1]['role'] != 'assistant' or
-                user.get('_sharedTime', messages[index].get('timestamp')) != messages[index].get('timestamp')):
-            break
-        retained.extend([{**user, '_sharedIndex': index}, answer])
-        cursor = index + 2
-    return retained
+            parts = payload[1:] if isinstance(payload, list) else []
+            key = (text.removeprefix(seed), answer['content'])
+            for index in reversed(candidates.get(key, [])):
+                if index + 1 >= cursor:
+                    continue
+                row = previous[index]
+                if not row.get('attachments') and not parts:
+                    break
+                if parts and row.get('attachments') and legacy_attachments and legacy_attachments(row) == parts:
+                    break
+            else:
+                if not retry:
+                    persisted.extend((answer, user))
+                continue
+            user = {**user, '_sharedIndex': index, '_sharedTime': previous[index].get('timestamp')}
+        selected.extend((answer, user))
+        persisted.extend((answer, user))
+        cursor = index
+    selected.reverse()
+    persisted.reverse()
+    return selected, persisted
 
 
 async def stream_chat(settings: dict[str, str], content: str | list, *,
                       system: str = SYSTEM_PROMPT, history_file: Path | None = None,
                       timeout: float = 300, naming=None, thinking: str | None = None,
-                      shared_messages=None, seed=''):
+                      shared_messages=None, seed='', background='', legacy_attachments=None, retry=False):
     """Yield (token/thinking/finish, text); persist only complete exchanges."""
     base, model, key = api_config(settings)
     history = []
     if history_file is not None and history_file.is_file():
         try:
             history = json.loads(history_file.read_text(encoding="utf-8"))
-            if not isinstance(history, list):
+            if (not isinstance(history, list) or len(history) % 2 or
+                    any(not isinstance(row, dict) or row.get('role') != ('user', 'assistant')[i % 2]
+                        or 'content' not in row for i, row in enumerate(history))):
                 raise ValueError
         except (OSError, ValueError):
             raise DirectAPIError("直连会话历史损坏，请新建会话") from None
+    persisted = history
     if shared_messages is not None:
-        retained = _shared_prefix(history, shared_messages, seed)
-        if retained != history and history_file is not None:
-            _save_history(history_file, retained)
-        history = retained
+        history, persisted = _shared_history(history, shared_messages, seed, legacy_attachments, retry)
         if seed and not history:
             if isinstance(content, list):
                 content = [{**content[0], 'text': seed + content[0]['text']}, *content[1:]]
@@ -141,6 +168,8 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
                 content = seed + content
     user = {"role": "user", "content": content}
     wire_history = [{'role': m['role'], 'content': m['content']} for m in history]
+    if background:
+        wire_history.insert(0, {'role': 'user', 'content': background})
     body = {"model": model, "stream": True,
             "messages": [{"role": "system", "content": system}, *wire_history, user]}
     if naming is not None:
@@ -223,5 +252,5 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
         if shared_messages is not None:
             user = {**user, '_sharedIndex': len(shared_messages) - 1,
                     '_sharedTime': shared_messages[-1]['timestamp']}
-        _save_history(history_file, [*history, user, {"role": "assistant", "content": "".join(text)}])
+        _save_history(history_file, [*persisted, user, {"role": "assistant", "content": "".join(text)}])
     yield "finish", "stop"

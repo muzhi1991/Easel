@@ -40,7 +40,7 @@ const side = { id: 'shared_s', source: 'server', title: '旁路 · 方案', revi
 
 test('derive and queue mutations use server IDs, revision checks and cache authoritative pages', async () => {
   const calls = [], pages = [], summaries = [], api = {};
-  const responses = [side, parent, { ...parent, pendingInjections: [], pendingInjectionCount: 0, revision: 4 }];
+  const responses = [{ side, parent }, parent, { ...parent, pendingInjections: [], pendingInjectionCount: 0, revision: 4 }];
   runInNewContext(compile(read('lib/sharedSessions.ts')), {
     exports: api, window: { location: { pathname: '/easel/' } },
     require: id => id === './sessionHistory' ? history : ({ cacheSummaries: rows => summaries.push(...rows.map(cache.summaryOnly)),
@@ -50,11 +50,12 @@ test('derive and queue mutations use server IDs, revision checks and cache autho
       return { ok: true, json: async () => responses.shift() };
     },
   });
-  const result = await api.deriveSharedSession(parent, 'all');
+  const {side: result, parent: authoritative} = await api.deriveSharedSession(parent, 'all');
+  assert.equal(authoritative.revision, parent.revision);
   assert.equal(result.historyLoaded, true);
   assert.equal(result.messages.length, 0);
   assert.equal(result.seedSnapshot, side.seedSnapshot);
-  await api.enqueueSharedInjection({ ...parent, revision: 2 }, side, '结论');
+  await api.enqueueSharedInjection({ ...parent, revision: 2 }, side.id, side.revision, '结论');
   await api.removeSharedInjection(parent, 'one');
   assert.deepEqual(calls, [
     ['/easel/api/conversations/shared_m/derive', 'POST', { revision: 3, turns: 'all' }],
@@ -221,4 +222,34 @@ test('legacy side imports preserve local records and never mark a hidden conclus
     assert.equal(values.get('easel_sessions'), raw);
     assert.equal(values.has(store.MIGRATED_KEY), false);
   }
+});
+
+test('a detail fetch racing a new exchange keeps the full loaded window', () => {
+  const messages = Array.from({length:102}, (_, i) => ({role:i % 2 ? 'assistant' : 'user', content:String(i)}));
+  const current = {...parent, messageCount:100, messageStart:0, messages:messages.slice(0,100), pendingInjections:undefined};
+  const latest = {...parent, messageCount:102, revision:4, messageStart:52, messages:messages.slice(52)};
+  const merged = history.mergeMessagePage(current, latest, 'details');
+  assert.equal(merged.messageStart, 0);
+  assert.equal(merged.messages.length, 102);
+  assert.equal(merged.messages[0], messages[0]);
+  assert.equal(merged.messages.at(-1), messages.at(-1));
+  assert.equal(merged.pendingInjections[0].text, '结论');
+});
+
+test('a legacy local conclusion cannot enter the send or retry path', async () => {
+  const local = {id:'old', messages:[{role:'user', content:'text', agentContent:'old', injectedFrom:[]}]};
+  const { send, calls } = sender(local);
+  assert.equal(await send(local.id, 'text', [], 'old', 0), false);
+  assert.equal(await send(local.id, 'send'), false);
+  assert.equal(calls.length, 0);
+});
+
+test('an appended page ahead of the summary clears the finished turn and carries queue details', () => {
+  const current = {...parent, messageCount:1, messageStart:0, pendingTurnId:'first',
+    messages:[{role:'user', content:'question'}], pendingInjections:undefined};
+  const reply = {...parent, revision:4, messageCount:2, messageStart:1, messages:[{role:'assistant', content:'done'}]};
+  const merged = history.mergeMessagePage(current, reply, 'newer');
+  assert.equal(merged.pendingTurnId, undefined);
+  assert.equal(merged.pendingInjections[0].id, 'one');
+  assert.equal(merged.messages.length, 2);
 });

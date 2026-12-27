@@ -140,6 +140,9 @@ class Conversations:
         return snapshot
 
     def derive(self, parent_id, turns, now_ms=None, *, revision, new_parent=None):
+        return self.derive_with_parent(parent_id, turns, now_ms, revision=revision, new_parent=new_parent)['side']
+
+    def derive_with_parent(self, parent_id, turns, now_ms=None, *, revision, new_parent=None):
         if turns != 'all' and (type(turns) is not int or turns < 1):
             raise Conflict('请选择正整数轮次或全部轮次')
         with self.transaction() as db:
@@ -159,11 +162,12 @@ class Conversations:
             now = int(time.time() * 1000) if now_ms is None else now_ms
             snapshot = self._snapshot(parent, turns, now)
             key = uuid.uuid4().hex
-            return self._insert(db, dict(id='shared_' + key, agentSessionId=key, source='server',
+            side = self._insert(db, dict(id='shared_' + key, agentSessionId=key, source='server',
                 revision=1, title=('旁路 · ' + parent['title'])[:500], titleLocked=False,
                 created=now, messages=[], persona=parent.get('persona'), thinking=parent.get('thinking'),
                 parentSessionId=parent_id, derivedAt=now, seedTurns=turns,
                 seedSnapshot=snapshot, contextPending=True))
+            return {'side': side, 'parent': self.summary(parent)}
 
     def _injection_parent(self, db, parent_id, revision):
         parent = self._get(db, parent_id)
@@ -176,13 +180,12 @@ class Conversations:
         self._put(db, parent)
         return {**self.summary(parent), 'pendingInjections': parent['pendingInjections']}
 
-    def enqueue_injection(self, parent_id, revision, side_id, text, *, side_revision=None):
+    def enqueue_injection(self, parent_id, revision, side_id, text, *, side_revision):
         with self.transaction() as db:
             parent = self._injection_parent(db, parent_id, revision)
             self._require_profile(parent)
             side = self._get(db, side_id)
-            if side_revision is not None:
-                self._check(side, side_revision)
+            self._check(side, side_revision)
             if side.get('pendingTurnId'):
                 raise Conflict('请等待旁路会话完成后再带回')
             if side.get('parentSessionId') != parent_id or side.get('persona') != parent.get('persona'):

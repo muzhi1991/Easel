@@ -3,7 +3,10 @@
 Use a disposable SQLite database and Chromium's IndexedDB. Intercept HTTP only
 so the shell, cancellation, cache and replay run together with controlled races.
 """
+import json
+import os
 import sys
+from unittest.mock import patch
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -36,10 +39,11 @@ def check(browser, url, db, width):
     blank = 'shared_blank'
     db.create(dict(id=blank, title='Waiting', created=2))
     removed = db.derive(blank, 1, revision=1)['id']
-    db.enqueue_injection(blank, 1, removed, 'retained')
+    db.enqueue_injection(blank, 1, removed, 'retained', side_revision=1)
     db.delete(removed, 1)
     details, held, posts, replays, slow = [], [], [], [], []
     fail = False
+    injections = []
 
     def stream(route, text):
         route.fulfill(content_type='text/event-stream', body=(
@@ -54,6 +58,11 @@ def check(browser, url, db, width):
             route.fulfill(json=db.list())
         elif path.endswith('/derive'):
             held.append(route)
+        elif path.endswith('/injections'):
+            body = request.post_data_json
+            saved = db.enqueue_injection(main, body['revision'], body['sideId'], body['text'],
+                                         side_revision=body['sideRevision'])
+            injections.append((route, saved))
         elif path.startswith('/api/conversations/'):
             identifier = path.split('/')[-1]
             params = {k: int(v[0]) for k, v in parse_qs(parsed.query).items()}
@@ -65,6 +74,7 @@ def check(browser, url, db, width):
                     return
             route.fulfill(json=db.page(identifier, **params))
         elif path == '/api/chat/stop':
+            assert request.post_data_json['turnId'] == posts[-1]['turnId']
             route.fulfill(json=dict(stopped=False))
         elif path == '/api/chat/stream':
             body = request.post_data_json
@@ -119,7 +129,7 @@ def check(browser, url, db, width):
             tx.oncomplete = () => { r.result.close(); resolve(); };
           };
         })""", main)
-        db.enqueue_injection(main, 1, side, 'Other device')
+        db.enqueue_injection(main, 1, side, 'Other device', side_revision=3)
         fail = True
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         page.get_by_text('重试加载消息', exact=True).click()
@@ -169,7 +179,7 @@ def check(browser, url, db, width):
         route, = held
         data = route.request.post_data_json
         late = db.derive(main, data['turns'], revision=data['revision'])
-        route.fulfill(json=db.page(late['id']))
+        route.fulfill(json=dict(side=db.page(late['id']), parent=db.summary(db.get(main))))
         expect(opener).to_contain_text('2')
         expect(page.locator('.ssp-bring-text')).to_have_value('edited summary')
     page.locator('.ssp-back').click()
@@ -186,15 +196,186 @@ def check(browser, url, db, width):
     expect(page.locator('.ssp-bring-text')).to_have_value('edited summary')
     context.set_offline(True)
     expect(page.locator('.ssp-bring-ok')).to_be_disabled()
+    if touch:
+        expect(page.locator('[inert] .history-notice')).to_contain_text('当前离线')
     context.set_offline(False)
     expect(page.locator('.ssp-bring-ok')).to_be_enabled()
     if not touch:
+        # The clicked version is bound to the draft, including across a remount.
+        with page.expect_request('**/injections'):
+            page.locator('.ssp-bring-ok').click()
+        page.locator('.ssp-back').click()
+        page.locator('.ssp-item-main', has_text='2 条消息').click()
+        expect(page.locator('.ssp-bring-ok')).to_be_disabled()
+        page.locator('.ssp-bring-text').fill('new V2 draft')
+        pending, saved = injections.pop()
+        assert saved['pendingInjections'][0]['text'] == 'edited summary'
+        pending.fulfill(json=saved)
+        expect(page.locator('.ssp-bring-ok')).to_be_enabled()
+        expect(page.locator('.ssp-bring-text')).to_have_value('new V2 draft')
+        db.begin(side, 3, 'updated', dict(role='user', content='next question'), '')
+        db.finish(side, 'updated', dict(role='assistant', content='newest answer'))
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.get_by_text('用最新回复替换草稿').wait_for()
+        expect(page.locator('.ssp-bring-ok')).to_be_disabled()
+        page.get_by_text('用最新回复替换草稿').click()
+        expect(page.locator('.ssp-bring-text')).to_have_value('newest answer')
         page.locator('.settings-gear').click()
         expect(page.locator('.settings-overlay')).to_be_visible()
         expect(page.locator('.ssp')).to_have_count(0)
     assert not errors, errors
     context.close()
     print(f'Chromium side sessions {width}px PASS')
+
+
+def check_account_and_history(browser, url, root):
+    """Run the built client against real FastAPI routes and observe the model HTTP boundary."""
+    import httpx
+    from fastapi.testclient import TestClient
+    from easel import account_scope, persona
+    from web import app as web
+
+    profiles = root / 'profiles'
+    for name in ('Alice', 'Bob'):
+        (profiles / name).mkdir(parents=True)
+    env = dict(EASEL_AGENT_RUNTIME='api', EASEL_CHAT_TRANSPORT='api',
+               EASEL_DIRECT_API_BASE_URL='http://localhost:50288/v1',
+               EASEL_DIRECT_API_MODEL='example', EASEL_DIRECT_API_KEY='example')
+    calls, delayed, requests = [], [], []
+    real_client = httpx.AsyncClient
+
+    def model(request):
+        calls.append(account_scope.persona())
+        reply = dict(choices=[dict(delta=dict(content='model result'), finish_reason='stop')])
+        return httpx.Response(200, text='data: ' + json.dumps(reply) + '\n\ndata: [DONE]\n\n')
+
+    def http_client(**kwargs):
+        return real_client(transport=httpx.MockTransport(model), **kwargs)
+
+    context = browser.new_context(viewport=dict(width=1440, height=900), service_workers='block')
+    context.add_init_script("""localStorage.setItem('easel_onboarding_seen','1');
+      localStorage.setItem('easel_sessions', JSON.stringify([{id:'old', title:'Old side', created:1,
+        parentSessionId:'local', pendingInjections:[{text:'pending'}],
+        messages:[{role:'user', content:'view only', agentContent:'hidden'}]}]))""")
+    page = context.new_page()
+    page.set_default_timeout(6000)
+    origin = 'http://127.0.0.1:7860'
+    client = TestClient(web.app, base_url=origin, headers={'Origin': origin})
+
+    def api(route):
+        request = route.request
+        parsed = urlparse(request.url)
+        path = parsed.path
+        if path == '/api/status':
+            route.fulfill(json=dict(gateway=True, transport='api', personas=[]))
+        elif path == '/api/settings/bootstrap':
+            route.fulfill(json=dict(modelConfigured=True))
+        elif path == '/api/upload/limits':
+            route.fulfill(json=dict(max_mb=50))
+        elif path == '/api/upload':
+            route.fulfill(json=dict(ok=True, files=[dict(name='note.txt', path='test/note.txt', id='note')]))
+        elif path.startswith('/api/conversations') or path in ('/api/chat/stream', '/api/personas'):
+            requests.append(request.url)
+            r = client.request(request.method, path + '?' + parsed.query, content=request.post_data,
+                               headers={'Content-Type': 'application/json'})
+            assert r.status_code == 200, r.text
+            if path.endswith('/derive'):
+                delayed.append((route, r.json()))
+            else:
+                route.fulfill(content_type=r.headers['content-type'], body=r.content)
+        else:
+            route.fulfill(status=404, json={})
+
+    def choose(name):
+        page.locator('.persona-control button').click()
+        page.get_by_role('option', name=name, exact=True).click()
+        expect(page.locator('.persona-control .proto-label')).to_have_text(name)
+
+    with patch.dict(os.environ, env), patch.object(persona, 'PROFILES_DIR', profiles), \
+            patch.multiple(web, SESSIONS_DIR=root / 'sessions', OUTPUTS_DIR=root / 'outputs',
+                           ENV_FILE=root / '.env', PROFILES_DIR=profiles), patch.object(httpx, 'AsyncClient', http_client):
+        db = web._conversations()
+        long = 'shared_long'
+        db.create(dict(id=long, title='Paged', created=2, messages=[
+            dict(role=role, content=f'message {i}') for i, role in enumerate(['user', 'assistant'] * 50)]),
+            importing=True)
+        child = db.derive(long, 1, revision=1)
+        page.route('https://**', lambda route: route.abort())
+        page.route('**/static/easel-icon-transparent.png',
+                   lambda route: route.fulfill(path=ROOT / 'web/static/easel-icon-transparent.png'))
+        page.route('**/api/**', api)
+        page.goto(url, wait_until='domcontentloaded')
+        page.locator('.session-item-title', has_text='Old side').click()
+        page.get_by_text('view only', exact=True).wait_for()
+        page.get_by_text('旧版本地旁路记录', exact=False).wait_for()
+        expect(page.locator('.chat-input,.chat-injection-send,.chat-injection-x')).to_have_count(0)
+        assert not calls
+        page.locator('.session-item-title', has_text='Paged').click()
+        page.get_by_role('button', name='加载更早消息').click()
+        page.get_by_text('message 0', exact=True).wait_for()
+        db.begin(long, 1, 'extra', dict(role='user', content='additional question'), '')
+        db.finish(long, 'extra', dict(role='assistant', content='additional answer'))
+        db.enqueue_injection(long, 3, child['id'], 'new conclusion', side_revision=1)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.get_by_text('additional answer', exact=True).wait_for()
+        expect(page.locator('[data-message-index]')).to_have_count(102)
+        expect(page.locator('.chat-injection-chip')).to_have_count(1)
+        assert any('after=99' in q and 'epoch=0' in q for q in requests)
+        page.locator('.new-chat-btn').click()
+        page.locator('.chat-input').fill('unsent text')
+        page.locator('.new-chat-btn').click()
+        expect(page.locator('.session-item-title', has_text='New Chat')).to_have_count(2)
+        page.locator('.session-item:not(.active) .session-item-title', has_text='New Chat').click()
+        expect(page.locator('.chat-input')).to_have_value('unsent text')
+        page.locator('.chat-input').fill('')
+        page.locator('input[type=file]').set_input_files(dict(name='note.txt', mimeType='text/plain', buffer=b'file'))
+        page.locator('.attach-chip').wait_for()
+        page.locator('.new-chat-btn').click()
+        inactive = page.locator('.session-item:not(.active)', has_text='New Chat')
+        expect(inactive).to_have_count(1)
+        probe = '''() => new Promise(resolve => {
+          const ports = new MessageChannel();
+          ports.port1.onmessage = e => resolve(e.data.safe);
+          navigator.serviceWorker.dispatchEvent(new MessageEvent('message', {
+            data:{type:'CAN_UPDATE'}, ports:[ports.port2]}));
+          setTimeout(() => resolve('no response'), 1500);
+        })'''
+        assert page.evaluate(probe) is False
+        page.once('dialog', lambda dialog: dialog.accept())
+        inactive.hover()
+        inactive.get_by_title('删除', exact=True).click()
+        expect(inactive).to_have_count(0)
+        assert page.evaluate(probe) is True
+        choose('Alice')
+        page.locator('.chat-side-icon').click()
+        with page.expect_request('**/derive'):
+            page.locator('.ssp-new').click()
+            page.get_by_text('5 轮', exact=True).click()
+        route, result = delayed.pop()
+        assert result['parent']['persona'] == result['side']['persona'] == 'Alice'
+        choose('Bob')
+        with page.expect_response('**/derive'):
+            route.fulfill(json=result)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.locator('.chat-input').fill('check account')
+        page.get_by_title('发送', exact=True).click()
+        page.get_by_text('model result', exact=True).wait_for()
+        selected = page.locator('.persona-control .proto-label').inner_text()
+        assert calls == [selected] == ['Bob']
+        parent = db.get(result['parent']['id'])
+        assert parent['persona'] == 'Alice' and not parent['messages']
+        assert any(s.get('persona') == 'Bob' and s['messageCount'] == 2 for s in db.list())
+        page.locator('.chat-input').fill('private unsent Bob draft')
+        active = page.locator('.session-item.active')
+        active.hover()
+        active.get_by_title('复制或移动到画像').click()
+        page.get_by_label('目标画像').select_option('Alice')
+        page.get_by_role('button', name='移动', exact=True).click()
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Alice')
+        expect(page.locator('.chat-input')).to_have_value('')
+        assert page.evaluate(probe) is True
+    context.close()
+    print('FastAPI persona race / legacy read-only / drafts / incremental history PASS')
 
 
 if __name__ == '__main__':
@@ -206,5 +387,7 @@ if __name__ == '__main__':
             with TemporaryDirectory() as directory:
                 check(browser, f'http://127.0.0.1:{server.server_port}/',
                       Conversations(Path(directory) / 'history.sqlite'), width)
+        with TemporaryDirectory() as directory:
+            check_account_and_history(browser, f'http://127.0.0.1:{server.server_port}/', Path(directory))
         browser.close()
         server.shutdown()
