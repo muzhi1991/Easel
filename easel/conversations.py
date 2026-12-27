@@ -13,8 +13,13 @@ import time
 import uuid
 
 from . import hermes_history
-from .chat_runs import direct_prompt
 from .persona import profile_exists as default_profile_exists
+
+
+_PAGE_DETAILS = ('seedSnapshot', 'pendingInjections')
+_PRIVATE_FIELDS = ('messages', *_PAGE_DETAILS)
+_SIDE_FIELDS = ('parentSessionId', 'derivedAt', 'seedTurns', 'pendingInjectionCount', *_PAGE_DETAILS)
+_TRANSFER_STRIP = ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', *_SIDE_FIELDS)
 
 
 class Conflict(Exception):
@@ -50,29 +55,34 @@ class Conversations:
                 # One transactional migration; subsequent list reads never load
                 # message blobs. All writes keep the summary in the same commit.
                 db.execute('ALTER TABLE conversations ADD COLUMN summary TEXT')
-                db.execute("UPDATE conversations SET summary = json_set(json_remove(data, '$.messages', "
-                           "'$.seedSnapshot', '$.pendingInjections', '$.truncatedAttachments', "
-                           "'$.truncatedAttachmentsOverflow'), "
-                           "'$.pendingInjectionCount', coalesce(json_array_length(data, '$.pendingInjections'), 0), "
-                           "'$.messageCount', json_array_length(data, '$.messages'), "
-                           "'$.historyEpoch', coalesce(json_extract(data, '$.historyEpoch'), 0)) WHERE deleted=0")
+                for identifier, raw in db.execute('SELECT id, data FROM conversations WHERE deleted=0'):
+                    summary = self.summary(self._decode(raw))
+                    db.execute('UPDATE conversations SET summary=? WHERE id=?',
+                               (json.dumps(summary, ensure_ascii=False), identifier))
             yield db
             db.commit()
         finally:
             db.close()
 
     @staticmethod
+    def _decode(raw):
+        data = json.loads(raw)
+        # Discard obsolete private data from pre-upgrade rows before any read,
+        # summary rebuild or transfer. The next ordinary write drops it on disk.
+        data.pop('truncatedAttachments', None)
+        data.pop('truncatedAttachmentsOverflow', None)
+        return data
+
+    @staticmethod
     def _get(db, identifier):
         row = db.execute('SELECT data FROM conversations WHERE id=? AND deleted=0', (identifier,)).fetchone()
         if row is None:
             raise Missing('会话已删除或不存在')
-        return json.loads(row[0])
+        return Conversations._decode(row[0])
 
     @staticmethod
     def summary(data):
-        excluded = ('messages', 'seedSnapshot', 'pendingInjections',
-                    'truncatedAttachments', 'truncatedAttachmentsOverflow')
-        return {**{key: value for key, value in data.items() if key not in excluded},
+        return {**{key: value for key, value in data.items() if key not in _PRIVATE_FIELDS},
                 'pendingInjectionCount': len(data.get('pendingInjections', [])),
                 'messageCount': len(data.get('messages', [])), 'historyEpoch': data.get('historyEpoch', 0)}
 
@@ -88,22 +98,9 @@ class Conversations:
             rows = [json.loads(row[0]) for row in db.execute('SELECT summary FROM conversations WHERE deleted=0')]
         return sorted(rows, key=lambda s: s['created'], reverse=True)
 
-    def get(self, identifier, *, attachment_positions=False):
+    def get(self, identifier):
         with self.transaction() as db:
-            data = self._get(db, identifier)
-        # Imports can lack timestamps. Preserve their original deduplicated
-        # view for ordinary callers. Direct history needs every physical slot.
-        records = data.get('truncatedAttachments', [])
-        if not attachment_positions and any(row.get('timestamp') is None for row in records):
-            visible = []
-            for row in records:
-                if row.get('timestamp') is None:
-                    row = {k: v for k, v in row.items() if k not in ('index', 'timestamp')}
-                    if row in visible:
-                        continue
-                visible.append(row)
-            data['truncatedAttachments'] = visible
-        return data
+            return self._get(db, identifier)
 
     def page(self, identifier, limit=50, before=None, after=None, epoch=None):
         data = self.get(identifier)
@@ -116,8 +113,9 @@ class Conversations:
         else:
             end = total if before is None else min(before, total)
             start = max(0, end - limit)
-        return {**self.summary(data), 'seedSnapshot': data.get('seedSnapshot'),
-                'pendingInjections': data.get('pendingInjections', []),
+        details = {field: data.get(field) for field in _PAGE_DETAILS}
+        details['pendingInjections'] = details['pendingInjections'] or []
+        return {**self.summary(data), **details,
                 'messageStart': start, 'messages': data['messages'][start:end]}
 
     @staticmethod
@@ -242,10 +240,8 @@ class Conversations:
     @staticmethod
     def has_legacy_side_data(data):
         # Check the raw record before a schema can drop unknown fields but keep agentContent.
-        fields = {'parentSessionId', 'derivedAt', 'seedTurns', 'seedSnapshot',
-                  'pendingInjections', 'pendingInjectionCount'}
         messages = data.get('messages')
-        return bool(data.keys() & fields) or (isinstance(messages, list) and
+        return bool(data.keys() & _SIDE_FIELDS) or (isinstance(messages, list) and
             any(isinstance(m, dict) and 'injectedFrom' in m for m in messages))
 
     def create(self, data, *, importing=False):
@@ -259,7 +255,7 @@ class Conversations:
                 if not importing:
                     raise Conflict('会话标识已存在，请刷新后重试')
                 # Retry of the same import is safe, but never overwrites newer data.
-                return None if row[1] else json.loads(row[0])
+                return None if row[1] else self._decode(row[0])
             data.update(source='server', revision=1)
             data.setdefault('titleLocked', importing)
             data.pop('pendingTurnId', None)
@@ -305,9 +301,7 @@ class Conversations:
                     'persona': persona or None, 'revision': 1, 'created': int(time.time() * 1000),
                     'archived': False, 'contextPending': True, 'transferCount': len(source['messages'])}
             data['agentSessionId'] = data['id'].removeprefix('shared_')
-            for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', 'parentSessionId', 'derivedAt',
-                          'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount',
-                          'truncatedAttachments', 'truncatedAttachmentsOverflow'):
+            for field in _TRANSFER_STRIP:
                 data.pop(field, None)
             for message in data['messages']:
                 if message.pop('injectedFrom', None):
@@ -339,27 +333,6 @@ class Conversations:
                  '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
         return {**message, 'injectedFrom': taken, 'agentContent': block + text}
 
-    @staticmethod
-    def _remember_truncated_attachments(data, start):
-        # The API file is replaced only on success. Keep enough information
-        # to recognize pre-upgrade pairs even if the new request never finishes.
-        messages = data['messages']
-        records = data.get('truncatedAttachments', [])
-        for i in range(start, len(messages) - 1):
-            user, answer = messages[i], messages[i + 1]
-            if user['role'] != 'user' or not user.get('attachments') or answer['role'] != 'assistant':
-                continue
-            record = dict(index=i, timestamp=user.get('timestamp'), prompt=direct_prompt(user),
-                          reply=answer['content'], attachments=user['attachments'])
-            if record in records:
-                records.remove(record)
-            records.append(record)
-            if len(records) > 128:
-                records.pop(0)
-                data['truncatedAttachmentsOverflow'] = True
-        if records:
-            data['truncatedAttachments'] = records
-
     def begin(self, identifier, revision, turn_id, message, title, truncate_at=None, *, hermes=False,
               consume_injection_ids=None):
         with self.transaction() as db:
@@ -390,7 +363,6 @@ class Conversations:
                     message = {k: v for k, v in message.items() if k != 'agentContent'}
                 if 'transferCount' in data:
                     data['transferCount'] = min(truncate_at, data['transferCount'])
-                self._remember_truncated_attachments(data, truncate_at)
                 data['messages'] = data['messages'][:truncate_at]
                 data['historyEpoch'] = data.get('historyEpoch', 0) + 1
             elif consume_injection_ids:

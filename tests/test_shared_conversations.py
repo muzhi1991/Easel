@@ -216,32 +216,33 @@ def test_duplicate_job_does_not_lock_an_unstarted_shared_conversation(api, monke
 
 
 @pytest.mark.parametrize('copy', [True, False])
-def test_truncated_attachments_are_private_deduplicated_and_bound_to_source(store, copy):
+def test_retry_discards_truncated_attachments_before_transfer(store, copy):
     def exchange(name):
         ref = dict(id=name, name=name, path=f'_inbox/{name}')
         return [dict(role='user', content='', attachments=[ref]), dict(role='assistant', content=name)]
 
-    prefix, first, last = exchange('keep'), exchange('first'), exchange('last')
-    first[0]['agentContent'] = 'actual prompt'
+    prefix, removed = exchange('keep'), exchange('removed')
+    removed[0]['agentContent'] = 'old prompt'
     sid = 'shared_old'
-    store.create(conversation(messages=prefix + first + first + last), importing=True)
+    original = store.create(conversation(messages=prefix + removed), importing=True)
     replacement = dict(role='user', content='edited')
     with pytest.raises(Conflict):
         store.begin(sid, 0, 'stale', replacement, '', truncate_at=2)
-    assert 'truncatedAttachments' not in store.get(sid)
+    assert store.get(sid) == original
     store.begin(sid, 1, 'retry', replacement, '', truncate_at=2)
-    # Open a new connection before the model has produced any reply.
+    # A separate connection sees only the committed prefix and replacement.
     data = Conversations(store.path).get(sid)
-    assert data['truncatedAttachments'] == [
-        dict(prompt='actual prompt', reply='first', attachments=first[0]['attachments']),
-        dict(prompt='请分析这些附件', reply='last', attachments=last[0]['attachments'])]
-    assert 'truncatedAttachments' not in store.list()[0]
-    assert 'truncatedAttachments' not in store.page(sid)
+    assert data['messages'][:2] == prefix and len(data['messages']) == 3
+    assert data['messages'][-1]['content'] == 'edited'
+    for view in [data, store.list()[0], store.page(sid)]:
+        assert 'removed' not in str(view) and 'old prompt' not in str(view)
+        assert 'truncatedAttachments' not in view and 'truncatedAttachmentsOverflow' not in view
     done = store.finish(sid, 'retry', dict(role='assistant', content='new answer'))
     target = store.transfer(sid, done['revision'], 'target', copy=copy)
-    assert 'truncatedAttachments' not in store.get(target['id'])
+    assert store.get(target['id'])['messages'] == done['messages']
+    assert 'removed' not in str(target)
     if copy:
-        assert store.get(sid)['truncatedAttachments'] == data['truncatedAttachments']
+        assert store.get(sid) == done
         store.delete(sid, done['revision'])
     with store.transaction() as db:
         assert db.execute('SELECT data, summary FROM conversations WHERE id=? AND deleted=1',
