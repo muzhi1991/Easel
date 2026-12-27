@@ -40,8 +40,8 @@ def test_snapshot_uses_full_history_and_stays_separate(store):
     with pytest.raises(Conflict):
         store.patch(side['id'], 1, {'seedSnapshot': None})
     for invalid in [True, 0, -1, '3', None]:
-        with pytest.raises(Conflict):
-            store.derive('shared_main', invalid, revision=1)
+        with pytest.raises(Conflict, match='请选择正整数轮次或全部轮次'):
+            store.derive('shared_main', invalid, revision=store.get('shared_main')['revision'])
     store.patch('shared_main', 3, {'title': '改名'})
     store.delete('shared_main', 4)
     assert store.page(side['id'])['seedSnapshot'] == snapshot

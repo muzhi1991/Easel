@@ -295,3 +295,29 @@ test('a late list cannot supersede a newer list in React or the summary cache', 
   assert.equal(saved.length, 1);
   assert.equal(saved[0][0].id, parent.id);
 });
+
+test('timer ticks skip valid lists but do not block a fresh list after a shared write', async () => {
+  const api = {}, saved = [], pending = [];
+  runInNewContext(compile(read('lib/sharedSessions.ts')), {
+    exports: api, window: { location: { pathname: '/' } },
+    require: id => id === './sessionHistory' ? history : {
+      readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
+    },
+    fetch: () => new Promise(resolve => pending.push(rows => resolve({ok: true, json: async () => rows}))),
+  });
+  const tick = () => api.loadSharedSessions(true);
+  const old = tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await tick(), null);
+  assert.equal(pending.length, 1);
+  api.invalidateSharedLists();
+  const fresh = tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending.length, 2);
+  pending[0]([]);
+  assert.equal(await old, null);
+  assert.equal(await tick(), null);
+  pending[1]([parent]);
+  assert.equal((await fresh)[0].revision, parent.revision);
+  assert.equal(saved.length, 1);
+});

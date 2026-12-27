@@ -15,17 +15,24 @@ async function request<T>(path = '', method = 'GET', body?: unknown): Promise<T>
   }
   // A successful write invalidates every earlier list, including one whose
   // IndexedDB work is still pending. Never apply it to React afterwards.
-  if (method !== 'GET' && !path.endsWith('/suggest-title')) listSequence++;
+  if (method !== 'GET' && !path.endsWith('/suggest-title')) invalidateSharedLists();
   return response.json() as Promise<T>;
 }
 const summarySession = (summary: Omit<ChatSession, 'messages'>): ChatSession => ({ ...summary, messages: [],
   messageStart: 0, historyLoaded: summary.messageCount === 0 && !missingDetails(summary) });
 let listSequence = 0;
-export const loadSharedSessions = async () => {
+let pendingList: number | undefined;
+export function invalidateSharedLists() { listSequence++; }
+
+export const loadSharedSessions = async (background = false) => {
+  // A timer tick cannot supersede a valid slow list. Explicit refreshes and
+  // writes can still invalidate it without waiting for an obsolete response.
+  if (background && pendingList === listSequence) return null;
   const sequence = ++listSequence;
-  const known = await readCachedSummaries();
-  if (sequence !== listSequence) return null;
+  pendingList = sequence;
   try {
+    const known = await readCachedSummaries();
+    if (sequence !== listSequence) return null;
     const summaries = (await request<Omit<ChatSession, 'messages'>[]>()).map(summarySession);
     if (sequence !== listSequence) return null;
     await cacheSummaries(summaries, true, new Map(known.map(s => [s.id, s.revision])));
@@ -33,6 +40,8 @@ export const loadSharedSessions = async () => {
   } catch (error) {
     if (sequence === listSequence) throw error;
     return null;
+  } finally {
+    if (pendingList === sequence) pendingList = undefined;
   }
 };
 export const getSharedSession = async (id: string, options: { before?: number; after?: number; epoch?: number } = {}) => {

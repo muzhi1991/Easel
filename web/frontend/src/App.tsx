@@ -1,7 +1,7 @@
 import TransferDialog from './components/TransferDialog';
 import RenameDialog from './components/RenameDialog';
 import type { ThinkingLevel } from './lib/api';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
 import SideSessionPanel from './components/SideSessionPanel';
 import { deriveSharedSession, enqueueSharedInjection, removeSharedInjection } from './lib/sharedSessions';
 import Sidebar from './components/Sidebar';
@@ -36,7 +36,7 @@ import {
 } from './lib/store';
 import type { ChatSession, ChatMessage, StreamState } from './lib/store';
 import type { SharedTurn } from './lib/api';
-import { transferSharedSession, loadSharedSessions, getSharedSession, ensureSharedSession, patchSharedSession, deleteSharedSession, importLocalSessions } from './lib/sharedSessions';
+import { transferSharedSession, loadSharedSessions, invalidateSharedLists, getSharedSession, ensureSharedSession, patchSharedSession, deleteSharedSession, importLocalSessions } from './lib/sharedSessions';
 
 import { readCachedSummaries, readCachedHistory } from './lib/historyCache';
 import PwaNotice from './components/PwaNotice';
@@ -210,22 +210,41 @@ export default function App() {
   // Drafts live for this tab only. Late uploads and send completions update
   // the originating conversation even when its drawer has been unmounted.
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
-  const updateDraft = (id: string, update: (old: ChatDraft) => ChatDraft) => {
-    if (!sessionsRef.current.some(s => s.id === id)) return;
+  const draftFor = (session: ChatSession) =>
+    drafts[session.id]?.persona === (session.persona || '') ? drafts[session.id] : undefined;
+  const updateDraft = (origin: ChatSession, update: (old: ChatDraft) => ChatDraft) => {
+    // The closure belongs to the render that started the upload, even after
+    // the conversation has been rebound in another window.
+    const { id } = origin;
+    const persona = origin.persona || '';
+    const current = sessionsRef.current.find(s => s.id === id);
+    if (!current) return;
+    if ((current.persona || '') !== persona) {
+      setPersonaError('会话画像已变更，原附件或文字未加入当前草稿。');
+      return;
+    }
     setDrafts(prev => {
       const next = { ...prev };
-      const draft = update(prev[id] ?? { text: '', files: [] });
+      const draft = update(prev[id]?.persona === persona ? prev[id] : { persona, text: '', files: [] });
       if (draft.text || draft.files.length || draft.conclusion || draft.bringing) next[id] = draft;
       else delete next[id];
       return next;
     });
   };
-  // Deletion and moves (including those from another window) remove the source ID.
+  // Hide mismatched drafts at render time, then discard them along with
+  // deleted or moved sessions. Never clear edits made under the new binding.
+  const owners = useMemo(() => new Map(sessions.map(s => [s.id, s.persona || ''])), [sessions]);
   useEffect(() => {
-    const live = new Set(sessions.map(s => s.id));
-    setDrafts(prev => Object.keys(prev).every(id => live.has(id)) ? prev :
-      Object.fromEntries(Object.entries(prev).filter(([id]) => live.has(id))));
-  }, [sessions]);
+    const stale = Object.entries(drafts).filter(([id, draft]) => owners.get(id) !== draft.persona);
+    if (!stale.length) return;
+    if (stale.some(([id]) => owners.has(id))) setPersonaError('会话画像已变更，已清除原画像的未发送草稿和附件。');
+    setDrafts(prev => {
+      const next = { ...prev };
+      for (const [id, draft] of stale) if (prev[id] === draft) delete next[id];
+      return next;
+    });
+  }, [owners, drafts]);
+  const [personaPatchingSessions, setPersonaPatchingSessions] = useState(new Set<string>());
   const [uploadingSessions, setUploadingSessions] = useState<Record<string, number>>({});
   const changeUploads = (id: string, delta: 1 | -1) => setUploadingSessions(prev => {
     const next = { ...prev, [id]: (prev[id] || 0) + delta };
@@ -254,7 +273,7 @@ export default function App() {
 
   // 最新 sessions 的 ref，供回调里读取而不必进依赖数组（避免闭包过期/频繁重建）
   const sessionsRef = useRef(sessions);
-  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  useLayoutEffect(() => { sessionsRef.current = sessions; }, [sessions]);
 
   // 当前活跃会话 id 的 ref：供跨标签「谁在用会话 X」查询时即时应答（见挂载 effect）
 
@@ -273,11 +292,11 @@ export default function App() {
   const messageRequests = useRef(new Set<string>());
   const [messageLoading, setMessageLoading] = useState<Record<string, boolean>>({});
   const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
-  const refreshShared = useCallback(async (forceId?: string, initial?: ChatSession[]) => {
+  const refreshShared = useCallback(async (forceId?: string, initial?: ChatSession[], background = false) => {
     // Absence proves deletion only for an unchanged, already persisted revision.
     const known = new Map((initial ?? sessionsRef.current)
       .filter(s => s.source === 'server' && s.revision).map(s => [s.id, s.revision]));
-    const incoming = await loadSharedSessions();
+    const incoming = await loadSharedSessions(background);
     if (!incoming) return;
     setHistoryVerified(true);
     setHistoryError('');
@@ -317,21 +336,22 @@ export default function App() {
 
   useEffect(() => {
     if (!historyReady) return;
-    const refresh = () => {
+    const refresh = (background = false) => {
       // A transient page failure after closing a panel has no visible retry button.
       if (finishingStreams.current.size) setMessageErrors(prev => {
         const next = { ...prev };
         for (const id of finishingStreams.current.keys()) delete next[id];
         return next;
       });
-      void refreshShared().catch(reportHistoryError);
+      void refreshShared(undefined, undefined, background).catch(reportHistoryError);
     };
+    const onFocus = () => refresh();
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
-    const timer = setInterval(onVisible, 5000);
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') refresh(true); }, 5000);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onFocus);
     document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', onVisible); };
+    return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus); document.removeEventListener('visibilitychange', onVisible); };
   }, [historyReady, refreshShared, reportHistoryError]);
 
   const loadMessages = useCallback(async (id: string, older = false) => {
@@ -415,16 +435,23 @@ export default function App() {
     const current = sessionsRef.current.find((item) => item.id === id);
     if (!current || historyBusy.current.has(id)) return;
     historyBusy.current.add(id);
+    const changingPersona = Object.hasOwn(changes, 'persona');
+    if (changingPersona) setPersonaPatchingSessions(prev => new Set(prev).add(id));
     try {
       const saved = await patchSharedSession(current, changes);
       setSessions((prev) => prev.map((item) => item.id === id ? mergeSessionSummary(item, saved) : item));
       setHistoryError('');
     } catch (error) {
-      if (Object.hasOwn(changes, 'persona')) {
+      if (changingPersona) {
         setHistoryVerified(false);
         setPersonaError('画像切换失败，请核对当前画像。' + (error as Error).message);
       } else reportHistoryError(error);
     } finally {
+      if (changingPersona) setPersonaPatchingSessions(prev => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       historyBusy.current.delete(id);
       void refreshShared().catch(reportHistoryError);
     }
@@ -686,6 +713,7 @@ export default function App() {
       thinking,
       sharedTurn,
       (replay) => {
+        if (sharedTurn && !replay) invalidateSharedLists();
         if (replay) streamRecovery(sessionId, owner, 'replay');
         resolve(true);
       },
@@ -1158,13 +1186,14 @@ export default function App() {
   const bringBack = async () => {
     if (!activeSession || !panelSide || !canBring) return false;
     const id = panelSide.id;
-    const submitted = drafts[id]?.conclusion;
-    if (!submitted || drafts[id].bringing || submitted.sideRevision !== panelSide.revision) return false;
-    updateDraft(id, d => ({ ...d, bringing: true }));
+    const draft = draftFor(panelSide);
+    const submitted = draft?.conclusion;
+    if (!submitted || draft.bringing || submitted.sideRevision !== panelSide.revision) return false;
+    updateDraft(panelSide, d => ({ ...d, bringing: true }));
     const saved = await changeQueue(activeSession, () =>
       enqueueSharedInjection(activeSession, id, submitted.sideRevision, submitted.text.trim()));
     // Every edit creates a new immutable object, even if the text is changed back.
-    updateDraft(id, d => ({ ...d, bringing: false,
+    updateDraft(panelSide, d => ({ ...d, bringing: false,
       conclusion: saved && d.conclusion === submitted ? undefined : d.conclusion }));
     return saved;
   };
@@ -1173,10 +1202,11 @@ export default function App() {
   const renderChat = (session: ChatSession, inPanel = false) => (
     <ChatPage
       apiDirect={apiDirect}
-      key={session.id}
+      key={session.id + ':' + (session.persona || '')}
       session={session}
       uploading={!!uploadingSessions[session.id]} onUploadChange={delta => changeUploads(session.id, delta)}
-      draft={drafts[session.id]} updateDraft={update => updateDraft(session.id, update)}
+      draft={draftFor(session)} updateDraft={update => updateDraft(session, update)}
+      personaPatching={personaPatchingSessions.has(session.id)}
       sideCount={sides.length}
       onOpenSidePanel={session.source === 'server' && !session.parentSessionId
         ? () => { selectSide(null); setPanelParentId(session.id); } : undefined}
@@ -1246,9 +1276,9 @@ export default function App() {
               sideSessions={sides} openSideId={panelSideId} streams={streams} historyError={historyError}
               onClose={closePanel} onSelectSide={selectSide} onDeleteSide={handleSessionDelete}
               readOnly={panelReadOnly} canBring={canBring}
-              conclusion={panelSide ? drafts[panelSide.id]?.conclusion : undefined}
-              onEdit={conclusion => panelSide && updateDraft(panelSide.id, d => ({ ...d, conclusion }))}
-              bringing={!!(panelSide && drafts[panelSide.id]?.bringing)}
+              conclusion={panelSide ? draftFor(panelSide)?.conclusion : undefined}
+              onEdit={conclusion => panelSide && updateDraft(panelSide, d => ({ ...d, conclusion }))}
+              bringing={!!(panelSide && draftFor(panelSide)?.bringing)}
               onDerive={deriveSide} onBringBack={bringBack}>
               {panelSide && renderChat(panelSide, true)}
             </SideSessionPanel>}
@@ -1345,7 +1375,7 @@ export default function App() {
         <PwaNotice busy={Object.keys(streams).length > 0 || Object.keys(uploadingSessions).length > 0 ||
           sessions.some(s => !!s.pendingTurnId && !isLegacySide(s))}
           hasSavedDraft={sessions.some(s => {
-            const d = drafts[s.id];
+            const d = draftFor(s);
             return !!(d?.text.trim() || d?.files.length || d?.conclusion?.text.trim() || d?.bringing);
           })} />
         {(!online || !historyVerified) && historyReady && <div className="history-notice" role="status">

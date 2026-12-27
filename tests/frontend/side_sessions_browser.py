@@ -242,12 +242,13 @@ def check_account_and_history(browser, url, root):
                EASEL_DIRECT_API_BASE_URL='http://localhost:50288/v1',
                EASEL_DIRECT_API_MODEL='example', EASEL_DIRECT_API_KEY='example')
     calls, delayed, requests = [], [], []
-    held_lists, held_uploads = [], []
-    delay_lists = delay_uploads = False
+    held_lists, held_uploads, held_patches, uploads, model_inputs = [], [], [], [], []
+    delay_lists = delay_uploads = delay_patch = False
     real_client = httpx.AsyncClient
 
     def model(request):
         calls.append(account_scope.persona())
+        model_inputs.append(json.loads(request.content)["messages"])
         reply = dict(choices=[dict(delta=dict(content='model result'), finish_reason='stop')])
         return httpx.Response(200, text='data: ' + json.dumps(reply) + '\n\ndata: [DONE]\n\n')
 
@@ -275,6 +276,7 @@ def check_account_and_history(browser, url, root):
         elif path == '/api/upload/limits':
             route.fulfill(json=dict(max_mb=50))
         elif path == '/api/upload':
+            uploads.append(request.url)
             uploaded = client.post(path, content=request.post_data_buffer,
                                    headers={'Content-Type': request.headers['content-type']})
             assert uploaded.status_code == 200, uploaded.text
@@ -292,6 +294,8 @@ def check_account_and_history(browser, url, root):
             assert r.status_code == 200, r.text
             if path == '/api/conversations' and request.method == 'GET' and delay_lists:
                 held_lists.append((route, r.json()))
+            elif delay_patch and request.method == 'PATCH' and request.frame.page == page:
+                held_patches.append((route, r.json()))
             elif path.endswith('/derive') and request.frame.page == page:
                 delayed.append((route, r.json()))
             else:
@@ -392,6 +396,8 @@ def check_account_and_history(browser, url, root):
         # A second window commits a derivation while A still sees a mutable blank.
         blank = 'shared_stale'
         db.create(dict(id=blank, title='Stale Alice', created=3, persona='Alice'))
+        db.create(dict(id='shared_rebind', title='Rebind Alice', created=3, persona='Alice'))
+        db.create(dict(id='shared_patching', title='Patching Alice', created=3, persona='Alice'))
         db.create(dict(id='shared_ready', title='List ready', created=4, persona='Alice',
                        messages=[dict(role='assistant', content='loaded')]), importing=True)
         page.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -426,7 +432,67 @@ def check_account_and_history(browser, url, root):
         assert calls[-1] == selected == db.get(blank)['persona'] == 'Alice'
         assert len(calls) == 2 and len(db.get(blank)['messages']) == 2
         page.get_by_label('关闭画像提示').click()
+        # The same ID changes owner while an Alice attachment is in transit.
+        page.evaluate("location.hash = '#/chat/shared_rebind'")
+        expect(active).to_contain_text('Rebind Alice')
+        composer = page.locator('.chat-input')
+        picker = page.locator('input[type=file]')
+        composer.fill('Alice private unsent')
+        picker.set_input_files(dict(name='early.txt', mimeType='text/plain', buffer=b'early'))
+        expect(page.locator('.attach-chip')).to_contain_text('early.txt')
+        delay_uploads = True
+        with page.expect_request('**/api/upload'):
+            picker.set_input_files(dict(name='Alice.txt', mimeType='text/plain', buffer=b'private'))
+        page.get_by_text('上传中…', exact=True).wait_for()
+        changed = other.evaluate("""async () => (await fetch('/api/conversations/shared_rebind',
+            {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:1,persona:'Bob'})})).json()""")
+        assert changed['persona'] == 'Bob' and changed['revision'] == 2
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Bob')
+        expect(composer).to_have_value('')
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        page.get_by_text('已清除原画像', exact=False).wait_for()
+        composer.fill('Bob only')
+        pending, data = held_uploads.pop()
+        pending.fulfill(json=data)
+        delay_uploads = False
+        page.get_by_text('未加入当前草稿', exact=False).wait_for()
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        expect(composer).to_have_value('Bob only')
+        page.get_by_title('发送', exact=True).click()
+        page.get_by_text('model result', exact=True).wait_for()
+        assert calls[-1] == 'Bob' and model_inputs[-1][-1]['content'] == 'Bob only'
+        saved = db.get('shared_rebind')['messages'][0]
+        assert saved['content'] == 'Bob only' and not saved.get('attachments')
+        page.get_by_label('关闭画像提示').click()
         other.close()
+
+        # A successful local PATCH is held before React can see its response.
+        page.evaluate("location.hash = '#/chat/shared_patching'")
+        expect(active).to_contain_text('Patching Alice')
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Alice')
+        delay_patch = True
+        page.locator('.persona-control button').click()
+        with page.expect_request('**/api/conversations/shared_patching'):
+            page.get_by_role('option', name='Bob', exact=True).click()
+        pending, data = held_patches.pop()
+        assert data['persona'] == 'Bob' and db.get('shared_patching')['persona'] == 'Bob'
+        expect(page.locator('.composer-attach-btn')).to_be_disabled()
+        expect(picker).to_be_disabled()
+        count = len(uploads)
+        composer.evaluate("""el => {
+          const data = new DataTransfer();
+          data.items.add(new File(['secret'], 'blocked.txt', {type:'text/plain'}));
+          el.dispatchEvent(new DragEvent('drop',{bubbles:true, dataTransfer:data}));
+          el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true, clipboardData:data}));
+        }""")
+        pending.fulfill(json=data)
+        delay_patch = False
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Bob')
+        expect(page.locator('.composer-attach-btn')).to_be_enabled()
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        assert len(uploads) == count
+        choose('Alice')
 
         # Switching away during an upload must leave the draft with its owner.
         page.locator('.new-chat-btn').click()

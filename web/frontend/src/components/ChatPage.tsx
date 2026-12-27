@@ -11,6 +11,7 @@ import type { UploadedFile, ThinkingLevel } from '../lib/api';
 import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
 
 export interface ChatDraft {
+  persona: string;
   text: string;
   files: UploadedFile[];
   conclusion?: { text: string; sideRevision: number };
@@ -19,6 +20,7 @@ export interface ChatDraft {
 
 interface ChatPageProps {
   draft?: ChatDraft;
+  personaPatching: boolean;
   uploading: boolean;
   onUploadChange: (delta: 1 | -1) => void;
   updateDraft: (update: (draft: ChatDraft) => ChatDraft) => void;
@@ -61,9 +63,9 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ draft, updateDraft, uploading, onUploadChange, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+export default function ChatPage({ draft, updateDraft, personaPatching, uploading, onUploadChange, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
   const legacySide = isLegacySide(session);
-  const readOnly = offline || legacySide;
+  const readOnly = offline || legacySide || personaPatching;
   const input = draft?.text ?? '';
   const attachments = draft?.files ?? [];
   const setInput = (value: string) => updateDraft(d => ({ ...d, text: value }));
@@ -104,25 +106,18 @@ export default function ChatPage({ draft, updateDraft, uploading, onUploadChange
     const big = arr.filter((f) => f.size > cap);
     const small = arr.filter((f) => f.size <= cap);
 
-    if (big.length) {
-      // 超限：不走上传通道，复制进收件箱后作为普通附件（界面零新增元素）
-      onUploadChange(1);
-      try {
-        const saved = await adoptOversize(big, session.id);
-        setAttachments((a) => [...a, ...saved]);
-      } catch (err) {
-        alert((err as Error).message || '超限文件处理失败');
-      } finally {
-        onUploadChange(-1);
-      }
-    }
-    if (!small.length) return;
     onUploadChange(1);
     try {
-      const saved = await uploadFiles(small, session.id);
-      setAttachments((a) => [...a, ...saved]);
-    } catch (err) {
-      alert((err as Error).message || '上传失败');
+      // Both routes belong to the same selection and captured draft owner.
+      for (const [files, upload] of [[big, adoptOversize], [small, uploadFiles]] as const) {
+        if (!files.length) continue;
+        try {
+          const saved = await upload(files, session.id);
+          setAttachments(current => [...current, ...saved]);
+        } catch (err) {
+          alert((err as Error).message || '上传失败');
+        }
+      }
     } finally {
       onUploadChange(-1);
     }
@@ -235,6 +230,7 @@ export default function ChatPage({ draft, updateDraft, uploading, onUploadChange
           ref={textareaRef}
           className="chat-input"
           placeholder={dragOver ? '松手上传素材…' : hero ? '把你的想法告诉我，选题 / 文案 / 卡片 / 视频 / 发布都行…（可拖入图片/文档当素材）' : '发消息…（Enter 发送，Shift+Enter 换行，可拖入/粘贴素材）'}
+          disabled={personaPatching}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onCompositionStart={() => { isComposingRef.current = true; }}
@@ -246,7 +242,7 @@ export default function ChatPage({ draft, updateDraft, uploading, onUploadChange
           autoFocus={hero && !window.matchMedia('(max-width: 768px), (max-width: 1023px) and (pointer: coarse)').matches}
         />
       </div>
-      <input ref={fileInputRef} type="file" multiple hidden
+      <input ref={fileInputRef} type="file" multiple hidden disabled={personaPatching}
         onChange={(e) => { if (e.target.files) doUpload(e.target.files); e.target.value = ''; }} />
       <div className="composer-bar">
         <button className="composer-attach-btn" onClick={() => fileInputRef.current?.click()}
