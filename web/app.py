@@ -3649,8 +3649,8 @@ def _codex_images(req: ChatRequest) -> tuple[str, ...]:
 
 
 def _legacy_direct_attachments(req, row):
-    # Legacy files store inline bytes, not IDs. Rebuild the validated payload
-    # for comparison only; never send an unverified attachment.
+    # None means the inline payload cannot currently be verified. Keep the
+    # exchange on disk and retry verification on the next request.
     try:
         refs = [AttachmentRef(**a) for a in row['attachments']]
         _attachment_context(req.model_copy(update={'attachments': refs}))

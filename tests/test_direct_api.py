@@ -824,3 +824,74 @@ def test_tagged_history_rejects_stale_content_at_same_index_and_time(sandbox, mo
             raw[position]['content'] = 'obsolete'
             disk.write_text(json.dumps(raw))
     assert calls[-1] == ['second']
+
+
+def test_side_seed_survives_temporarily_unreadable_attachment(sandbox, monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'][1:])
+        return httpx.Response(200, text=sse(chunk(f'answer-{len(calls)}', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    db.create(dict(id='shared_source', title='seed', created=1, messages=[
+        dict(role='user', content='source-marker'), dict(role='assistant', content='source answer')]), importing=True)
+    side = db.derive('shared_source', 1, revision=1)
+    agent = side['agentSessionId']
+    disk = direct_api.history_path(web.SESSIONS_DIR, agent)
+    upload = sandbox.post('/api/upload', data={'sessionId': agent},
+                          files={'files': ('sample.txt', b'first attachment bytes', 'text/plain')})
+    assert upload.status_code == 200, upload.text
+    attachment, = upload.json()['files']
+    file = web.OUTPUTS_DIR / attachment['path']
+
+    def send(turn, **extra):
+        r = sandbox.post('/api/chat', json=dict(sessionId=agent, conversationId=side['id'],
+            message=turn, turnId=turn, revision=db.get(side['id'])['revision'], **extra))
+        assert r.status_code == 200, r.text
+        assert str(calls[-1]).count('source-marker') == 1
+        return json.loads(disk.read_text())
+
+    first = send('first', attachments=[attachment])
+    assert 'source-marker' in str(first) and 'first attachment bytes' in str(first)
+    send('second')
+    assert 'first attachment bytes' in str(calls[-1])
+    missing = file.rename(file.with_suffix('.missing'))
+    third = send('third')
+    assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(calls[-1])
+    assert 'answer-2' in str(calls[-1])
+    assert third[:2] == first and str(third).count('source-marker') == 1
+    missing.rename(file)
+    fourth = send('fourth')
+    assert fourth[:2] == first and len(fourth) == 8
+    assert 'first attachment bytes' in str(calls[-1]) and 'answer-1' in str(calls[-1])
+    assert 'answer-2' in str(calls[-1]) and 'answer-3' in str(calls[-1])
+    file.write_text('different bytes')
+    fifth = send('fifth')
+    assert 'first attachment bytes' not in str(calls[-1]) and 'answer-1' not in str(fifth)
+
+
+@pytest.mark.parametrize('fields', [('_sharedTurn',), ('_sharedIndex',), ('_sharedTime',),
+                                     ('_sharedTurn', '_sharedIndex'), ('_sharedTurn', '_sharedTime')])
+def test_partial_tags_cannot_claim_legacy_match(sandbox, monkeypatch, fields):
+    calls = []
+
+    def respond(request):
+        calls.append([m['content'] for m in json.loads(request.content)['messages'][1:]])
+        return httpx.Response(200, text=sse(chunk('answer', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    db.create(dict(id='shared_partial', title='partial', created=1))
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'partial')
+    for turn in ('old', 'new'):
+        r = sandbox.post('/api/chat', json=dict(sessionId='partial', conversationId='shared_partial',
+            message=turn, turnId=turn, revision=db.get('shared_partial')['revision']))
+        assert r.status_code == 200, r.text
+        if turn == 'old':
+            pair = json.loads(disk.read_text())
+            pair[0] = {k: v for k, v in pair[0].items() if not k.startswith('_shared') or k in fields}
+            disk.write_text(json.dumps(pair))
+    assert calls[-1] == ['new']
+    assert json.loads(disk.read_text())[:2] == pair

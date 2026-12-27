@@ -93,6 +93,15 @@ def _direct_prompt(row):
     return '请分析这些附件' if not text and row.get('attachments') else text
 
 
+def _tagged(row):
+    # Only records with no provenance fields at all are eligible for legacy matching.
+    return any(field in row for field in ('_sharedIndex', '_sharedTime', '_sharedTurn'))
+
+
+def _payload_text(payload):
+    return payload[0]['text'] if isinstance(payload, list) else payload
+
+
 def _shared_history(history, messages, seed, legacy_attachments, retry_messages):
     """Reconcile the wire prefix and disk independently against committed turns.
 
@@ -103,7 +112,7 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
     cutoff = len(messages) - 1
     previous = messages[:-1] if retry_messages is None else retry_messages
     candidates = {}
-    if any('_sharedTime' not in row or '_sharedIndex' not in row for row in history[::2]):
+    if any(not _tagged(row) for row in history[::2]):
         # An independent client may have repeated the exact same exchange.
         # Never let it claim a position already identified by a tagged pair.
         tagged_positions = {row['_sharedIndex'] for row in history[::2]
@@ -117,14 +126,19 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
     for pos in range(len(history) - 2, -1, -2):
         user, answer = history[pos:pos + 2]
         payload = user['content']
-        text = payload[0]['text'] if isinstance(payload, list) else payload
+        text = _payload_text(payload)
         parts = payload[1:] if isinstance(payload, list) else []
         key = (text.removeprefix(seed), answer['content'])
         matches = candidates.get(key, ())
-        tagged = '_sharedIndex' in user and '_sharedTime' in user
+        tagged = _tagged(user)
         if tagged:
-            index = user['_sharedIndex']
-            if (type(index) is not int or index < 0 or index + 1 >= cursor
+            index = user.get('_sharedIndex')
+            if (type(index) is not int or '_sharedTime' not in user
+                    or ('_sharedTurn' in user and not isinstance(user['_sharedTurn'], str))):
+                # Do not repair an incomplete tag from coincidentally matching text.
+                persisted.extend((answer, user))
+                continue
+            if (index < 0 or index + 1 >= cursor
                     or previous[index]['role'] != 'user' or previous[index + 1]['role'] != 'assistant'
                     or user['_sharedTime'] != previous[index].get('timestamp')):
                 continue
@@ -135,6 +149,10 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
             if key[0] != _direct_prompt(previous[index]) or (
                     key[1] != reply['content'] and not (recovered and recovered == user.get('_sharedTurn'))):
                 continue
+            # A verified retry suffix can be removed even when its file is offline.
+            if index >= cutoff:
+                cursor = index
+                continue
             matches = (index,)
         for index in reversed(matches):
             if index + 1 >= cursor:
@@ -142,8 +160,15 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
             row = previous[index]
             if not row.get('attachments') and not parts:
                 break
-            if parts and row.get('attachments') and legacy_attachments and legacy_attachments(row) == parts:
-                break
+            if parts and row.get('attachments'):
+                actual = legacy_attachments(row) if legacy_attachments else None
+                if actual is None and tagged:
+                    # Unavailable differs from a confirmed mismatch. Keep the original
+                    # bytes for revalidation, without sending either half this time.
+                    persisted.extend((answer, user))
+                    cursor = index
+                if actual == parts:
+                    break
         else:
             if not tagged:
                 persisted.extend((answer, user))
@@ -179,13 +204,17 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     persisted = history
     if shared_messages is not None:
         history, persisted = _shared_history(history, shared_messages, seed, legacy_attachments, retry_messages)
-        if seed and not history:
+        if seed and not persisted:
             if isinstance(content, list):
                 content = [{**content[0], 'text': seed + content[0]['text']}, *content[1:]]
             else:
                 content = seed + content
     user = {"role": "user", "content": content}
     wire_history = [{'role': m['role'], 'content': m['content']} for m in history]
+    # A temporarily skipped attachment can be the only carrier of the seed.
+    # Supply a wire-only fallback so recovery never replays a second stored copy.
+    if seed and persisted and not any(_payload_text(m['content']).startswith(seed) for m in history[::2]):
+        wire_history.insert(0, {'role': 'user', 'content': seed})
     if background:
         wire_history.insert(0, {'role': 'user', 'content': background})
     body = {"model": model, "stream": True,
@@ -269,6 +298,8 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     if history_file is not None:
         if shared_messages is not None:
             user = {**user, '_sharedIndex': len(shared_messages) - 1,
-                    '_sharedTime': shared_messages[-1]['timestamp'], '_sharedTurn': shared_turn}
+                    '_sharedTime': shared_messages[-1]['timestamp']}
+            if shared_turn:
+                user['_sharedTurn'] = shared_turn
         _save_history(history_file, [*persisted, user, {"role": "assistant", "content": "".join(text)}])
     yield "finish", "stop"
