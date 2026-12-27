@@ -12,7 +12,9 @@ const compile = source => ts.transpileModule(source, {
 }).outputText;
 const apiExports = {};
 const personaExports = {};
+const sideExports = {};
 runInNewContext(compile(read('lib/personas.ts')), { exports: personaExports });
+runInNewContext(compile(read('lib/side-session.ts')), { exports: sideExports });
 runInNewContext(compile(read('lib/api.ts')), {
   exports: apiExports, require: name => name === './personas' ? personaExports : {}, window: { location: { pathname: '/' } }, Error,
   fetch: async () => ({ ok: false, status: 404, json: async () => ({ detail: '画像不存在' }) }),
@@ -38,6 +40,8 @@ test('sending from a historical missing profile requires explicit transfer and p
     historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError() {},
     useCallback: fn => fn, selectedPersona: '', personas: [], personasLoaded: true,
     availablePersona: personaExports.availablePersona,
+    isSeedOnlySideSession: sideExports.isSeedOnlySideSession,
+    buildInjectionBlock: sideExports.buildInjectionBlock,
     sessionsRef: { current: [old] }, streamCtl: { current: {} }, streamAcc: { current: {} },
     setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},
     startStream: (...args) => { sent = args; },
@@ -62,6 +66,8 @@ for (const scenario of [
       historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError() {},
     useCallback: fn => fn, selectedPersona: scenario.persona || '',
       personas: scenario.catalog, personasLoaded: scenario.loaded, availablePersona: personaExports.availablePersona,
+      isSeedOnlySideSession: sideExports.isSeedOnlySideSession,
+      buildInjectionBlock: sideExports.buildInjectionBlock,
       sessionsRef: { current: [old, other] }, streamCtl: { current: {} }, streamAcc: { current: {} },
       setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},
       startStream: (...args) => { sent = args; },
