@@ -271,3 +271,26 @@ def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, mo
 
     monkeypatch.setattr(web, '_harness_ask', choose)
     asyncio.run(scenario())
+
+
+def test_side_registration_and_history_rebuild(legacy, tmp_path):
+    side = legacy.derive('shared_first', 'all')
+    identifier, key = side['id'], side['agentSessionId']
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    assert prepare(tmp_path)['registered'] == 2
+    for i, retry in enumerate([None, None, 2]):
+        turn = f'side-{i}'
+        legacy.begin(identifier, 1 + i*2, turn, dict(role='user', content='branch prompt'), '', retry, hermes=True)
+        native, background = hermes_history.context(legacy, identifier, key, 'painting', turn, outputs=tmp_path)
+        if i == 1:
+            assert native and not background
+        else:
+            assert not native and background.count('old request') == 1 and '历史授权不延续' in background
+            assert 'NEVER REPLAY' not in background and 'project/plot.png' not in background
+            if retry:
+                assert background.index('old request') < background.index('branch prompt')
+        native = native or f'native-{i}'
+        hermes_history.advance(legacy, identifier, turn, native)
+        hermes_history.advance(legacy, identifier, turn, native, submit=True)
+        legacy.finish(identifier, turn, dict(role='assistant', content='reply'))
+        assert 'contextPending' not in legacy.get(identifier)

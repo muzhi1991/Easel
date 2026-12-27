@@ -50,7 +50,14 @@ export interface ChatSession {
   archived?: boolean;   // 归档：从 History 主列表移到「已归档」区
   parentSessionId?: string; // 血缘：派生自哪个主会话（旁路会话独有）
   derivedAt?: number;   // 派生时间戳（旁路会话独有）
-  seedTurns?: number;   // 派生时携带的快照轮数（旁路会话独有）
+  seedSnapshot?: {
+    mainTitle: string;
+    turnsLabel: string;
+    items: Pick<ChatMessage, 'role' | 'content'>[];
+    createdAt: number;
+  };
+  pendingInjectionCount?: number;
+  seedTurns?: number | 'all';   // 派生时携带的快照轮数（旁路会话独有）
   pendingInjections?: PendingInjection[]; // 已带回但尚未送达主会话的旁路结论（父会话独有）
 }
 

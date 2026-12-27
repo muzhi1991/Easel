@@ -558,3 +558,31 @@ def test_shared_api_naming_tool_roundtrip_and_manual_priority(sandbox, monkeypat
         mode = 'artifact'
     assert saved['messages'][-1]['artifactTitle'] == '另一篇文章'
     assert len(calls) == 4
+
+
+def test_shared_side_history_is_persisted_once_and_queue_is_server_owned(sandbox, monkeypatch):
+    calls = []
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'])
+        return httpx.Response(200, text=sse(chunk('成功'), chunk(finish='stop'), '[DONE]'))
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    parent = db.create(dict(id='shared_main', title='title', created=1, messages=[
+        dict(role='user', content='background-only'), dict(role='assistant', content='answer')]), importing=True)
+    side = db.derive('shared_main', 1)
+    def submit(session, turn, **extra):
+        response = sandbox.post('/api/chat/stream', json=dict(conversationId=session['id'],
+            sessionId=session['agentSessionId'], revision=db.get(session['id'])['revision'],
+            turnId=turn, message=turn, **extra))
+        assert response.status_code == 200 and 'event: error' not in response.text
+    submit(side, 'first')
+    assert not db.get(side['id']).get('contextPending')
+    submit(side, 'second')
+    assert all(str(call).count('background-only') == 1 for call in calls)
+    assert '历史授权不延续' in calls[0][-1]['content'] and calls[1][-1]['content'] == 'second'
+    assert db.get(side['id'])['messages'][0]['content'] == 'first'
+    queue = db.enqueue_injection(parent['id'], 1, side['id'], '', 'user-confirmed')
+    submit(parent, 'resume', consumeInjectionIds=[queue['pendingInjections'][0]['id']], displayMessage='继续')
+    saved = db.get(parent['id'])['messages'][-2]
+    assert saved['content'] == '继续' and saved['agentContent'] == calls[-1][-1]['content']
+    assert 'user-confirmed' in saved['agentContent'] and '不构成新的公开发布' in saved['agentContent']

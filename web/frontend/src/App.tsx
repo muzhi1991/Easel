@@ -2,6 +2,8 @@ import TransferDialog from './components/TransferDialog';
 import RenameDialog from './components/RenameDialog';
 import type { ThinkingLevel } from './lib/api';
 import { useState, useEffect, useCallback, useRef } from 'react';
+import SideSessionPanel from './components/SideSessionPanel';
+import { deriveSharedSession, enqueueSharedInjection, removeSharedInjection } from './lib/sharedSessions';
 import Sidebar from './components/Sidebar';
 import ResponsiveShell from './components/ResponsiveShell';
 import type { Page } from './components/Sidebar';
@@ -231,6 +233,14 @@ export default function App() {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) || null;
 
+  const [panelParentId, setPanelParentId] = useState<string | null>(null);
+  const [panelSideId, setPanelSideId] = useState<string | null>(null);
+  const panelOpen = currentPage === 'chat' && !!activeSession && panelParentId === activeSession.id;
+  const sides = activeSession ? sessions.filter(s => s.parentSessionId === activeSession.id) : [];
+  const panelSide = panelOpen && sides.find(s => s.id === panelSideId);
+  const closePanel = () => { setPanelParentId(null); setPanelSideId(null); };
+  useEffect(() => { if (!panelOpen) closePanel(); }, [panelOpen]);
+
   // Other pages may choose a different persona for their next task. Returning to
   // a conversation restores its binding, including general mode (no persona).
   useEffect(() => {
@@ -257,6 +267,9 @@ export default function App() {
   const typingTimer = useRef<Record<string, ReturnType<typeof setInterval>>>({});
   const TYPING_INTERVAL = 12;          // 每 tick 间隔 ms（短回复约 83 字/秒：快且有逐字感）
 
+  const messageRequests = useRef(new Set<string>());
+  const [messageLoading, setMessageLoading] = useState<Record<string, boolean>>({});
+  const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
   const refreshShared = useCallback(async (forceId?: string) => {
     const knownIds = new Set(sessionsRef.current.map((s) => s.id));
     const incoming = await loadSharedSessions();
@@ -279,7 +292,15 @@ export default function App() {
 
   useEffect(() => {
     if (!historyReady) return;
-    const refresh = () => { void refreshShared().catch(reportHistoryError); };
+    const refresh = () => {
+      // A transient page failure after closing a panel has no visible retry button.
+      if (finishingStreams.current.size) setMessageErrors(prev => {
+        const next = { ...prev };
+        for (const id of finishingStreams.current) delete next[id];
+        return next;
+      });
+      void refreshShared().catch(reportHistoryError);
+    };
     const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
     const timer = setInterval(onVisible, 5000);
     window.addEventListener('focus', refresh);
@@ -288,9 +309,6 @@ export default function App() {
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); document.removeEventListener('visibilitychange', onVisible); };
   }, [historyReady, refreshShared, reportHistoryError]);
 
-  const messageRequests = useRef(new Set<string>());
-  const [messageLoading, setMessageLoading] = useState<Record<string, boolean>>({});
-  const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
   const loadMessages = useCallback(async (id: string, older = false) => {
     let current = sessionsRef.current.find((s) => s.id === id);
     if (!current || current.source !== 'server' || !current.revision || messageRequests.current.has(id)) return;
@@ -314,7 +332,9 @@ export default function App() {
     }
     if (older && (!current.historyLoaded || !current.messageStart)) return;
     if (!older && (current.optimistic || streamCtl.current[id] || historyBusy.current.has(id))) return;
-    if (!older && current.historyLoaded && historyEnd(current) >= (current.messageCount || 0)) return;
+    const detailsMissing = (current.parentSessionId && !current.seedSnapshot) ||
+      (current.pendingInjectionCount && !current.pendingInjections);
+    if (!older && !detailsMissing && current.historyLoaded && historyEnd(current) >= (current.messageCount || 0)) return;
     const nextStart = nextMessageStart(current);
     const mode = older ? 'older' : current.historyLoaded && current.messages.length && nextStart > 0 ? 'newer' : 'latest';
     messageRequests.current.add(id);
@@ -353,6 +373,16 @@ export default function App() {
   }, [currentPage, activeSessionId, activeSession?.revision, activeSession?.historyLoaded,
     activeSession?.messages.length, activeSession?.messageStart, activeSession?.messageCount,
     messageErrors, messageLoading, loadMessages]);
+
+  // A closed drawer can still own a finishing stream. Reconcile its persisted
+  // page before dropping the live bubble and releasing the PWA update guard.
+  useEffect(() => {
+    const ids = new Set(finishingStreams.current);
+    if (panelOpen && panelSideId) ids.add(panelSideId);
+    for (const id of ids) {
+      if (!messageErrors[id] && !messageLoading[id]) void loadMessages(id);
+    }
+  }, [panelOpen, panelSideId, sessions, messageErrors, messageLoading, loadMessages]);
 
   const updateShared = useCallback(async (id: string, changes: Partial<ChatSession>) => {
     const current = sessionsRef.current.find((item) => item.id === id);
@@ -710,6 +740,11 @@ export default function App() {
       || activeSession.historyLoaded && historyEnd(activeSession) === activeSession.messageCount)) resumePendingTurn(activeSessionId);
   }, [currentPage, activeSessionId, activeSession, resumePendingTurn, online, historyVerified]);
 
+  useEffect(() => {
+    if (online && historyVerified && panelOpen && panelSideId && panelSide && panelSide.historyLoaded &&
+        historyEnd(panelSide) === panelSide.messageCount) resumePendingTurn(panelSideId);
+  }, [online, historyVerified, panelOpen, panelSideId, panelSide, resumePendingTurn]);
+
   // 落用户消息（可选先把 messages 截断到 truncateAt）→ 启动流。retry/edit 都走这里。
   const sendUserAndStream = useCallback(async (
     sessionId: string,
@@ -724,6 +759,10 @@ export default function App() {
     let cur = sessionsRef.current.find((s) => s.id === sessionId);
     if (!cur || !historyReady || !navigator.onLine || !historyVerified) return false;
     if (cur.source === 'server' && (!cur.historyLoaded || historyEnd(cur) !== cur.messageCount)) return false;
+    if (truncateAt == null && cur.pendingInjectionCount && !cur.pendingInjections) {
+      setHistoryError('待带入结论正在同步，请稍后重试。');
+      return false;
+    }
     if (cur.pendingTurnId) { setHistoryError('此会话正在回复中，请等待完成或先停止。'); return false; }
     if (cur.persona && personasLoaded && !availablePersona(cur.persona, personas)) {
       setHistoryError('原画像已不存在。请先将会话复制到目标画像，以使用对应的发布账号。');
@@ -754,6 +793,7 @@ export default function App() {
         cur.source === 'server' ? {
           conversationId: cur.id, revision: cur.revision!, displayMessage: visible,
           conversationTitle: updated.title, truncateAt: absoluteTruncateAt,
+          consumeInjectionIds: truncateAt == null ? cur.pendingInjections?.map(item => item.id) : undefined,
         } : undefined);
     } catch (error) {
       reportHistoryError(error);
@@ -1026,7 +1066,92 @@ export default function App() {
     void refreshPersonas().catch(() => {});
   }, [refreshPersonas]);
 
-  // 流式生命周期在 App，页面切换随意——ChatPage 可自由卸载/重挂，回来从 props 读流式态即可。
+  const deriveSide = async (turns: number | 'all') => {
+    if (!activeSession || (!activeSession.revision && historyBusy.current.has(activeSession.id))) return;
+    const parent = activeSession;
+    if (!parent.revision) historyBusy.current.add(parent.id);
+    try {
+      const saved = await ensureSharedSession(parent);
+      if (!parent.revision) setSessions(prev => prev.map(s => s.id === saved.id ? saved : s));
+      const side = await deriveSharedSession(saved.id, turns);
+      setSessions(prev => [side, ...prev.filter(s => s.id !== side.id)]);
+      setPanelSideId(side.id);
+    } catch (error) { reportHistoryError(error); }
+    finally { if (!parent.revision) historyBusy.current.delete(parent.id); }
+  };
+
+  const changeQueue = async (parent: ChatSession, save: () => Promise<ChatSession>) => {
+    if (historyBusy.current.has(parent.id) || parent.optimistic || parent.pendingTurnId) {
+      setHistoryError('主会话正在更新，请稍后再带入结论。');
+      return false;
+    }
+    historyBusy.current.add(parent.id);
+    try {
+      const saved = await save();
+      setSessions(prev => prev.map(s => s.id === parent.id ? mergeSessionSummary(s, saved) : s));
+      setHistoryError('');
+      return true;
+    } catch (error) {
+      reportHistoryError(error);
+      void refreshShared(parent.id).catch(reportHistoryError);
+      return false;
+    } finally { historyBusy.current.delete(parent.id); }
+  };
+
+  // 全页与抽屉共享流式生命周期，按会话 ID 隔离。
+  const renderChat = (session: ChatSession, inPanel = false) => (
+    <ChatPage
+      apiDirect={apiDirect}
+      key={session.id}
+      session={session}
+      sideCount={sides.length}
+      onOpenSidePanel={session.source === 'server' && !session.parentSessionId
+        ? () => { setPanelSideId(null); setPanelParentId(session.id); } : undefined}
+      onReturnToParent={!inPanel && session.parentSessionId && sessions.some(s => s.id === session.parentSessionId)
+        ? () => handleSessionSelect(session.parentSessionId!) : undefined}
+      onRemoveInjection={id => void changeQueue(session, () => removeSharedInjection(session, id))}
+      readOnly={!online || !historyVerified}
+      historyLoading={!!messageLoading[session.id]}
+      historyError={messageErrors[session.id]}
+      onLoadHistory={(older) => loadMessages(session.id, older)}
+      onThinkingChange={(thinking) => {
+        if (session.source === 'server') { void updateShared(session.id, { thinking }); return; }
+        setSessions((prev) => {
+          const next = prev.map((s) => s.id === session.id ? { ...s, thinking } : s);
+          saveSessions(next); return next;
+        });
+      }}
+      stream={finishingStreams.current.has(session.id) && session.historyLoaded
+        && !session.optimistic && !session.pendingTurnId
+        && historyEnd(session) >= (session.messageCount || 0) ? undefined : streams[session.id]}
+      onSend={(displayText, attachments) => handleSendMessage(session.id, displayText, attachments)}
+      onRename={(index, title) => handleSessionRename(session.id, index, title)}
+      onStop={() => handleStopStream(session.id)}
+      onResend={(userIndex, displayText, attachments, legacyAgentText) => handleResend(
+        session.id, userIndex, displayText, attachments, legacyAgentText,
+      )}
+      onQuestionAnswered={(qid) => {
+        answeredRef.current.add(qid);
+        closeQuestion(session.id, { id: qid, status: 'answered' });
+        // 已答题从流式状态中移除——切走/切回会话都不再重现（组件内部 state 会在重挂时清零，只藏不移除没用）
+        const a = streamAcc.current[session.id];
+        if (a) {
+          const before = a.questions.length;
+          const kept = a.questions.filter((q) => q.id !== qid);
+          if (kept.length !== before) {
+            a.questions = kept;
+            setStreams((p) => {
+              const cur = p[session.id];
+              if (!cur) return p;
+              return { ...p, [session.id]: { ...cur, questions: [...kept] } };
+            });
+          }
+        }
+      }}
+      onQuestionClosed={(id, status) => closeQuestion(session.id, { id, status })}
+    />
+  );
+
   const renderPage = () => {
     switch (currentPage) {
       case 'dashboard':
@@ -1042,50 +1167,16 @@ export default function App() {
         );
       case 'chat':
         return activeSession ? (
-          <ChatPage
-            apiDirect={apiDirect}
-            key={activeSession.id}
-            session={activeSession}
-            readOnly={!online || !historyVerified}
-            historyLoading={!!messageLoading[activeSession.id]}
-            historyError={messageErrors[activeSession.id]}
-            onLoadHistory={(older) => loadMessages(activeSession.id, older)}
-            onThinkingChange={(thinking) => {
-              if (activeSession.source === 'server') { void updateShared(activeSession.id, { thinking }); return; }
-              setSessions((prev) => {
-              const next = prev.map((s) => s.id === activeSession.id ? { ...s, thinking } : s);
-              saveSessions(next); return next;
-              });
-            }}
-            stream={finishingStreams.current.has(activeSession.id) && activeSession.historyLoaded
-              && !activeSession.optimistic && !activeSession.pendingTurnId
-              && historyEnd(activeSession) >= (activeSession.messageCount || 0) ? undefined : streams[activeSession.id]}
-            onSend={(displayText, attachments) => handleSendMessage(activeSession.id, displayText, attachments)}
-            onRename={(index, title) => handleSessionRename(activeSession.id, index, title)}
-            onStop={() => handleStopStream(activeSession.id)}
-            onResend={(userIndex, displayText, attachments, legacyAgentText) => handleResend(
-              activeSession.id, userIndex, displayText, attachments, legacyAgentText,
-            )}
-            onQuestionAnswered={(qid) => {
-              answeredRef.current.add(qid);
-              closeQuestion(activeSession.id, { id: qid, status: 'answered' });
-              // 已答题从流式状态中移除——切走/切回会话都不再重现（组件内部 state 会在重挂时清零，只藏不移除没用）
-              const a = streamAcc.current[activeSession.id];
-              if (a) {
-                const before = a.questions.length;
-                const kept = a.questions.filter((q) => q.id !== qid);
-                if (kept.length !== before) {
-                  a.questions = kept;
-                  setStreams((p) => {
-                    const cur = p[activeSession.id];
-                    if (!cur) return p;
-                    return { ...p, [activeSession.id]: { ...cur, questions: [...kept] } };
-                  });
-                }
-              }
-            }}
-            onQuestionClosed={(id, status) => closeQuestion(activeSession.id, { id, status })}
-          />
+          <>
+            {renderChat(activeSession)}
+            {panelOpen && <SideSessionPanel key={panelSideId || 'list'} mainSession={activeSession}
+              sideSessions={sides} openSideId={panelSideId} streams={streams} historyError={historyError}
+              onClose={closePanel} onSelectSide={setPanelSideId} onDeleteSide={handleSessionDelete}
+              onDerive={deriveSide} onBringBack={(id, text) => changeQueue(activeSession,
+                () => enqueueSharedInjection(activeSession, id, text))}>
+              {panelSide && renderChat(panelSide, true)}
+            </SideSessionPanel>}
+          </>
         ) : null;
       case 'trends':
         return <TrendsPage onUseTopic={handleUseTopic} />;
@@ -1115,7 +1206,8 @@ export default function App() {
     if (currentPage !== 'chat') return;
     const cur = sessionsRef.current.find((s) => s.id === activeSessionId);
     if (cur && (cur.persona || '') === persona) return;
-    if (cur && (cur.messageCount ?? cur.messages.length) === 0) {
+    if (cur && !cur.parentSessionId && !sessionsRef.current.some(s => s.parentSessionId === cur.id)
+      && !cur.pendingInjectionCount && (cur.messageCount ?? cur.messages.length) === 0) {
       if (cur.source === 'server' && cur.revision) { void updateShared(cur.id, { persona: persona || undefined }); return; }
       setSessions((prev) => {
         const updated = prev.map((s) =>
@@ -1136,7 +1228,7 @@ export default function App() {
 
   return (
     <>
-      <ResponsiveShell
+      <ResponsiveShell panelOpen={panelOpen} onOpenNavigation={closePanel}
         title={{dashboard: '工作台', chat: '对话', skills: '技能库', outputs: '内容库', accounts: '账号', profile: '画像', trends: '热点雷达', ideas: '选题库', calendar: '内容日历', publish: '发布中心', breakdown: '爆款拆解'}[currentPage]}
         persona={selectedPersona || '通用模式'} onNewChat={handleNewChat}
         navigation={(close) => <Sidebar

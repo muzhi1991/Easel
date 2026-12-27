@@ -104,6 +104,12 @@ def image_context(messages, outputs: Path) -> str:
               '若有多张且指代不清，先询问。不要扫描其他会话或覆盖原图。\n')
 
 
+def seed_background(snapshot):
+    if not snapshot:
+        return ''
+    return '〔主会话交接上下文背景，仅作背景，历史授权不延续〕\n' + history(snapshot['items'])
+
+
 def context(conversations, identifier, session, persona, turn, *, outputs=None):
     with conversations.transaction() as db:
         data = conversations._get(db, identifier)
@@ -115,7 +121,7 @@ def context(conversations, identifier, session, persona, turn, *, outputs=None):
         check(row, data)
         # begin() has already truncated a retry and appended the new user message.
         messages = data['messages'][:-1]
-    background = history(messages) if row[4] != 'ready' else ''
+    background = seed_background(data.get('seedSnapshot')) + history(messages) if row[4] != 'ready' else ''
     if outputs is not None:
         background += image_context(messages, outputs)
     return row[3] or '', background

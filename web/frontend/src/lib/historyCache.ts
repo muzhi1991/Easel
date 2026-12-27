@@ -53,7 +53,9 @@ async function transact<T>(mode: IDBTransactionMode, work: (tx: IDBTransaction) 
   } catch { /* Private mode, eviction or quota failure must never break chat. */ }
 }
 export function summaryOnly(s: ChatSession): ChatSession {
-  return { ...s, messages: [], messageStart: 0, historyLoaded: s.messageCount === 0, optimistic: undefined };
+  const { seedSnapshot: _seed, pendingInjections: _queue, ...summary } = s;
+  return { ...summary, messages: [], messageStart: 0, optimistic: undefined,
+    historyLoaded: s.messageCount === 0 && !s.parentSessionId && !s.pendingInjectionCount };
 }
 export async function readCachedSummaries(): Promise<ChatSession[]> {
   return (await transact('readonly', (tx) => result<ChatSession[]>(tx.objectStore('summaries').getAll()))) || [];

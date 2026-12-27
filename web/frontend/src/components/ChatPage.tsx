@@ -8,9 +8,13 @@ import type { ChatSession, ChatMessage, StreamState } from '../lib/store';
 import { historyEnd } from '../lib/sessionHistory';
 import { uploadFiles, adoptOversize } from '../lib/api';
 import type { UploadedFile, ThinkingLevel } from '../lib/api';
-import { IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
+import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
 
 interface ChatPageProps {
+  sideCount?: number;
+  onOpenSidePanel?: () => void;
+  onReturnToParent?: () => void;
+  onRemoveInjection?: (id: string) => void;
   apiDirect: boolean;
   session: ChatSession;
   historyLoading?: boolean;
@@ -46,7 +50,7 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+export default function ChatPage({ sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
   const [input, setInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [attachments, setAttachments] = useState<UploadedFile[]>([]);
@@ -69,7 +73,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
   const waitingForHistory = session.source === 'server' && !!session.revision
     && (!session.historyLoaded || !session.messages.length && (session.messageCount || 0) > 0);
   const missingLatest = waitingForHistory || (session.source === 'server' && historyEnd(session) < (session.messageCount || 0));
-  const isEmpty = !waitingForHistory && session.messages.length === 0 && !isStreaming;
+  const isEmpty = !session.parentSessionId && !session.pendingInjectionCount && !waitingForHistory && session.messages.length === 0 && !isStreaming;
 
   useEffect(() => {
     fetch('/api/upload/limits').then((r) => r.json())
@@ -252,9 +256,18 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
   }
 
   // ---- 空态：居中欢迎页 ----
+  const navigation = (onOpenSidePanel || onReturnToParent) && <div className="chat-side-anchor">
+    {onOpenSidePanel && <button className="chat-side-btn chat-side-icon" onClick={onOpenSidePanel} title="旁路会话" aria-label="旁路会话">
+      <IconSideSession size={16} />{!!sideCount && <span className="chat-side-count">{sideCount}</span>}
+    </button>}
+    {onReturnToParent && <button className="chat-side-btn" onClick={onReturnToParent}>
+      <IconArrowLeft size={14} />返回主会话
+    </button>}
+  </div>;
   if (isEmpty) {
     return (
       <div className="chat-page">
+        {navigation}
         <div className="chat-hero">
           <div className="chat-hero-brand">
             <img src="./static/easel-icon-transparent.png" alt="" />
@@ -287,6 +300,16 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
 
   return (
     <div className="chat-page">
+      {navigation}
+      {session.seedSnapshot && <details className="seed-card">
+        <summary className="seed-card-title">交接上下文 · {session.seedSnapshot.mainTitle} · {session.seedSnapshot.turnsLabel}</summary>
+        <div className="seed-card-body">
+          {session.seedSnapshot.items.map((item, i) => <div key={i} className="seed-card-turn">
+            <span className={`seed-card-role ${item.role}`}>{item.role === 'user' ? '用户' : '助手'}</span>
+            <span className="seed-card-content">{item.content}</span>
+          </div>)}
+        </div>
+      </details>}
       <div className="chat-messages" ref={messagesRef}
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -379,7 +402,22 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
       </div>
 
       <div className="chat-input-area">
-        <div className="chat-input-inner">{inputBox(false)}</div>
+        <div className="chat-input-inner">
+          {!!session.pendingInjections?.length && <div className="chat-injection-bar">
+            <span className="chat-injection-label">待带入结论 · 随下次提问发送</span>
+            <div className="chat-injection-items">
+              {session.pendingInjections.map(item => <div className="chat-injection-chip" key={item.id}>
+                <details><summary className="chat-injection-chip-title">{item.sideTitle}</summary>
+                  <div className="chat-injected-text">{item.text}</div></details>
+                <button className="chat-injection-x" aria-label="移除结论" disabled={readOnly || isStreaming}
+                  onClick={() => onRemoveInjection?.(item.id)}>×</button>
+              </div>)}
+            </div>
+            <button className="chat-injection-send" disabled={readOnly || isStreaming || submitting || missingLatest || !!session.pendingTurnId}
+              onClick={() => void onSend('请参考带回的旁路会话结论，继续主会话。')}>立即发送</button>
+          </div>}
+          {inputBox(false)}
+        </div>
       </div>
     </div>
   );

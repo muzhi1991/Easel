@@ -289,36 +289,45 @@ def test_sync_sh_takes_last_line_only():
     assert "tail -n 1" in line, f"没有只取最后一行：{line.strip()}"
 
 
-def test_video_pipeline_resolves_workspace(monkeypatch, tmp_path):
+@pytest.fixture
+def unlinked_pipeline(tmp_path):
+    """Exercise fallback resolution without the developer installation's .easel-workspace link."""
+    import importlib.util
+    import shutil
+
+    root = tmp_path / "install"
+    script = root / VIDEO_PIPELINE.relative_to(PROJECT_ROOT)
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(VIDEO_PIPELINE, script)
+    (root / "easel").mkdir()
+    shutil.copyfile(ws.__file__, root / "easel/openclaw_workspace.py")
+    spec = importlib.util.spec_from_file_location("_vp_under_test", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_video_pipeline_resolves_workspace(monkeypatch, tmp_path, unlinked_pipeline):
     """技能层也不许自己写死 6.x 布局（产物会落进 agent 不读的目录，而 mkdir 照样成功）。"""
     code = "\n".join(l for l in VIDEO_PIPELINE.read_text(encoding="utf-8").splitlines()
                      if not l.lstrip().startswith("#"))
     assert "openclaw_workspace" in code, "video_pipeline.py 没走统一解析器"
 
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("_vp_under_test", VIDEO_PIPELINE)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
     monkeypatch.setattr(ws, "_ask_openclaw", lambda: tmp_path / "runtime-ws")
     monkeypatch.delenv("EASEL_AGENT_RUNTIME", raising=False)
     monkeypatch.setenv("EASEL_OPENCLAW_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.delenv("EASEL_OPENCLAW_WORKSPACE", raising=False)
-    assert mod._workspace_root() == tmp_path / "runtime-ws"
+    assert unlinked_pipeline._workspace_root() == tmp_path / "runtime-ws"
 
 
 @pytest.mark.parametrize("runtime", ["codex", "opencode", "acp"])
-def test_video_pipeline_native_runtime_uses_easel_root(monkeypatch, tmp_path, runtime):
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("_vp_native_under_test", VIDEO_PIPELINE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def test_video_pipeline_native_runtime_uses_easel_root(monkeypatch, tmp_path, runtime, unlinked_pipeline):
     (tmp_path / "easel").mkdir()
     (tmp_path / "skills" / "builtin").mkdir(parents=True)
     monkeypatch.setenv("EASEL_AGENT_RUNTIME", runtime)
     monkeypatch.setenv("EASEL_ROOT", str(tmp_path))
     monkeypatch.setenv("EASEL_OPENCLAW_WORKSPACE", str(tmp_path / "wrong-workspace"))
-    assert module._workspace_root() == tmp_path
+    assert unlinked_pipeline._workspace_root() == tmp_path
 
 
 @pytest.mark.parametrize("path", [SYNC_SH, SETUP_PS1, DOCTOR_PY])

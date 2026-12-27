@@ -15,7 +15,7 @@ async function request<T>(path = '', method = 'GET', body?: unknown): Promise<T>
   return response.json() as Promise<T>;
 }
 const summarySession = (summary: Omit<ChatSession, 'messages'>): ChatSession => ({ ...summary, messages: [],
-  messageStart: 0, historyLoaded: summary.messageCount === 0 });
+  messageStart: 0, historyLoaded: summary.messageCount === 0 && !summary.parentSessionId && !summary.pendingInjectionCount });
 let listSequence = 0;
 export const loadSharedSessions = async () => {
   const sequence = ++listSequence;
@@ -78,3 +78,27 @@ export async function transferSharedSession(session: ChatSession, persona: strin
   await cacheSummaries([saved], false);
   return saved;
 }
+
+export async function deriveSharedSession(parentId: string, turns: number | 'all') {
+  const side = await request<ChatSession>(`/${encodeURIComponent(parentId)}/derive`, 'POST', { turns });
+  await cacheSummaries([side], false);
+  await cacheMessagePage(side);
+  return { ...side, historyLoaded: true };
+}
+
+async function updateQueue(parent: ChatSession, path: string, body?: object) {
+  const result = await request<Omit<ChatSession, 'messages'>>(
+    `/${encodeURIComponent(parent.id)}/injections${path}`, body ? 'POST' : 'DELETE', body);
+  const summary = summarySession(result);
+  await cacheSummaries([summary], false);
+  if (parent.historyLoaded && !parent.optimistic) {
+    await cacheMessagePage({ ...summary, messages: parent.messages, messageStart: parent.messageStart });
+  }
+  return summary;
+}
+
+export const enqueueSharedInjection = (parent: ChatSession, sideId: string, text: string) =>
+  updateQueue(parent, '', { revision: parent.revision, sideId, text });
+
+export const removeSharedInjection = (parent: ChatSession, injectionId: string) =>
+  updateQueue(parent, `/${encodeURIComponent(injectionId)}?revision=${parent.revision}`);

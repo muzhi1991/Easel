@@ -29,6 +29,7 @@ export async function currentPushSubscription() {
 // Shared UI IDs are namespaced; imports retain the original Agent / inbox identity.
 export const agentSessionId = (id: string): string => id.startsWith('shared_') ? id.slice(7) : id;
 export interface SharedTurn {
+  consumeInjectionIds?: string[];
   conversationId: string; revision: number; displayMessage: string;
   conversationTitle: string; truncateAt?: number;
 }

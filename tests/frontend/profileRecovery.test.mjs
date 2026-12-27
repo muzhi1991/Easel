@@ -12,9 +12,7 @@ const compile = source => ts.transpileModule(source, {
 }).outputText;
 const apiExports = {};
 const personaExports = {};
-const sideExports = {};
 runInNewContext(compile(read('lib/personas.ts')), { exports: personaExports });
-runInNewContext(compile(read('lib/side-session.ts')), { exports: sideExports });
 runInNewContext(compile(read('lib/api.ts')), {
   exports: apiExports, require: name => name === './personas' ? personaExports : {}, window: { location: { pathname: '/' } }, Error,
   fetch: async () => ({ ok: false, status: 404, json: async () => ({ detail: '画像不存在' }) }),
@@ -33,24 +31,28 @@ function callback(name) {
   return compile(`const ${result.getText(app)}; ${name};`);
 }
 
-test('sending from a historical missing profile requires explicit transfer and preserves its metadata', async () => {
-  const old = { id: 'old', persona: 'AI 博主', messages: [{ role: 'assistant', content: '保留历史' }], pendingTurnId: undefined };
-  let saved, sent;
-  const send = runInNewContext(callback('sendUserAndStream'), {
-    historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError() {},
-    useCallback: fn => fn, selectedPersona: '', personas: [], personasLoaded: true,
-    availablePersona: personaExports.availablePersona,
-    isSeedOnlySideSession: sideExports.isSeedOnlySideSession,
-    buildInjectionBlock: sideExports.buildInjectionBlock,
-    sessionsRef: { current: [old] }, streamCtl: { current: {} }, streamAcc: { current: {} },
-    setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},
-    startStream: (...args) => { sent = args; },
+for (const shared of [false, true]) {
+  test(`missing profile requires explicit transfer and preserves ${shared ? 'shared side' : 'local'} history`, async () => {
+    const old = { id: 'old', persona: 'AI 博主', messages: [{ role: 'assistant', content: '保留历史' }], pendingTurnId: undefined };
+    if (shared) Object.assign(old, { source: 'server', revision: 1, historyLoaded: true, messageCount: 1,
+      parentSessionId: 'shared_main' });
+    let saved, sent, error;
+    const send = runInNewContext(callback('sendUserAndStream'), {
+      historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError(value) { error = value; },
+      historyEnd: s => s.messages.length,
+      useCallback: fn => fn, selectedPersona: '', personas: [], personasLoaded: true,
+      availablePersona: personaExports.availablePersona,
+      sessionsRef: { current: [old] }, streamCtl: { current: {} }, streamAcc: { current: {} },
+      setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},
+      startStream: (...args) => { sent = args; },
+    });
+    assert.equal(await send('old', '继续对话'), false);
+    assert.match(error, /复制到目标画像/);
+    assert.equal(sent, undefined);
+    assert.equal(saved, undefined);
+    assert.equal(old.persona, 'AI 博主');
   });
-  assert.equal(await send('old', '继续对话'), false);
-  assert.equal(sent, undefined);
-  assert.equal(saved, undefined);
-  assert.equal(old.persona, 'AI 博主');
-});
+}
 
 for (const scenario of [
   { name: 'valid profile', persona: '有效画像', catalog: [{ name: '有效画像', description: '' }], loaded: true, expected: '有效画像' },
@@ -66,8 +68,6 @@ for (const scenario of [
       historyReady: true, historyVerified: true, navigator: {onLine:true}, historyBusy: {current:new Set()}, refreshShared() {}, reportHistoryError(e) { throw e; }, setHistoryError() {},
     useCallback: fn => fn, selectedPersona: scenario.persona || '',
       personas: scenario.catalog, personasLoaded: scenario.loaded, availablePersona: personaExports.availablePersona,
-      isSeedOnlySideSession: sideExports.isSeedOnlySideSession,
-      buildInjectionBlock: sideExports.buildInjectionBlock,
       sessionsRef: { current: [old, other] }, streamCtl: { current: {} }, streamAcc: { current: {} },
       setSessions: next => { saved = next; }, saveSessions() {}, updateSessionTitle() {},
       startStream: (...args) => { sent = args; },

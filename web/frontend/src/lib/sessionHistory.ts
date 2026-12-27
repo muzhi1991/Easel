@@ -15,9 +15,10 @@ export function mergeSessionSummary(current: ChatSession | undefined, summary: C
     const start = Math.min(current.messageStart || 0, summary.messageCount || 0);
     const length = Math.max(0, (summary.messageCount || 0) - start);
     return { ...summary, messageStart: start, historyLoaded: true,
+      ...(current.seedSnapshot ? { seedSnapshot: current.seedSnapshot } : {}),
       messages: current.messages.length > length ? current.messages.slice(0, length) : current.messages };
   }
-  return { ...summary, messages: [], messageStart: 0, historyLoaded: summary.messageCount === 0 };
+  return { ...summary, messages: [], messageStart: 0, historyLoaded: summary.messageCount === 0 && !summary.parentSessionId && !summary.pendingInjectionCount };
 }
 
 export type HistoryPageMode = 'latest' | 'older' | 'newer';

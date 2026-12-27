@@ -2,7 +2,7 @@
 .navigation-shell, .provider-cell { display: contents; }
 .mobile-header, .mobile-nav-close, .mobile-field-label { display: none; }
 
-@media (max-width: 767px), (max-width: 1023px) and (pointer: coarse) {
+@media (max-width: 768px), (max-width: 1023px) and (pointer: coarse) {
   .app-layout {
     position: fixed; top: var(--app-top, 0px); left: 0;
     height: var(--app-height, 100dvh);
@@ -161,7 +161,7 @@
   .settings-close { margin-left: auto; }
 }
 
-@media (max-width: 767px) and (prefers-reduced-motion: reduce),
+@media (max-width: 768px) and (prefers-reduced-motion: reduce),
        (max-width: 1023px) and (pointer: coarse) and (prefers-reduced-motion: reduce) {
   .app-layout *, .settings-overlay *, .drawer-overlay * { animation: none; transition: none; scroll-behavior: auto; }
 }

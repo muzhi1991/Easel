@@ -3,10 +3,12 @@ import type { ReactNode } from 'react';
 import { IconNewChat } from './icons';
 import { observeMobileViewport } from '../lib/mobileViewport';
 
-const MOBILE_QUERY = '(max-width: 767px), (max-width: 1023px) and (pointer: coarse)';
+const MOBILE_QUERY = '(max-width: 768px), (max-width: 1023px) and (pointer: coarse)';
 
 /** One navigation tree: persistent on desktop, modal drawer on narrow screens. */
-export default function ResponsiveShell({ title, persona, navigation, onNewChat, children }: {
+export default function ResponsiveShell({ title, persona, navigation, onNewChat, panelOpen, onOpenNavigation, children }: {
+  panelOpen: boolean;
+  onOpenNavigation: () => void;
   title: string;
   persona: string;
   navigation: (close: () => void) => ReactNode;
@@ -21,6 +23,8 @@ export default function ResponsiveShell({ title, persona, navigation, onNewChat,
   const close = useCallback(() => {
     setOpen(false);
   }, []);
+
+  useEffect(() => { if (panelOpen) close(); }, [panelOpen, close]);
 
   useEffect(() => {
     const query = matchMedia(MOBILE_QUERY);
@@ -45,7 +49,7 @@ export default function ResponsiveShell({ title, persona, navigation, onNewChat,
   return <div className="app-layout">
     <header className="mobile-header" inert={mobile && open}>
       <button ref={menuButton} className="mobile-icon-button" aria-label="打开导航"
-        aria-expanded={open} aria-controls="app-navigation" onClick={() => setOpen(true)}>
+        aria-expanded={open} aria-controls="app-navigation" onClick={() => { onOpenNavigation(); setOpen(true); }}>
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>

@@ -3385,6 +3385,32 @@ def api_conversation_patch(identifier: str, req: ConversationPatch):
     return Conversations.summary(_conversation_call("patch", identifier, req.revision, changes))
 
 
+class ConversationDerive(BaseModel):
+    turns: StrictInt | Literal['all']
+
+
+class ConversationInjection(BaseModel):
+    revision: int = Field(ge=1)
+    sideId: str
+    text: str
+
+
+@app.post('/api/conversations/{identifier}/derive')
+def api_conversation_derive(identifier: str, req: ConversationDerive):
+    side = _conversation_call('derive', identifier, req.turns)
+    return {**side, 'messageCount': 0, 'messageStart': 0, 'historyEpoch': 0, 'pendingInjectionCount': 0}
+
+
+@app.post('/api/conversations/{identifier}/injections')
+def api_conversation_enqueue(identifier: str, req: ConversationInjection):
+    return _conversation_call('enqueue_injection', identifier, req.revision, req.sideId, '', req.text)
+
+
+@app.delete('/api/conversations/{identifier}/injections/{injection_id}')
+def api_conversation_remove(identifier: str, injection_id: str, revision: int = Query(ge=1)):
+    return _conversation_call('remove_injection', identifier, revision, injection_id)
+
+
 class ConversationTransfer(BaseModel):
     revision: int = Field(ge=1)
     persona: str = ''
@@ -3491,6 +3517,7 @@ def api_push_public_key():
 
 
 class ChatRequest(BaseModel):
+    consumeInjectionIds: list[str] | None = None
     pushSubscription: web_push.Subscription | None = Field(default=None, exclude=True, repr=False)
     conversationId: str | None = None
     revision: int | None = Field(default=None, ge=1)
@@ -3564,18 +3591,21 @@ def _bind_account_scope(session_id: str, persona: str):
     account_scope.bind_session(SESSIONS_DIR, session_id, persona)
 
 
-def _agent_message(req: ChatRequest, runtime: str) -> str:
+def _agent_message(req: ChatRequest, runtime: str, *, context: str | None = None) -> str:
     if runtime != "hermes" or data_root(PROJECT_ROOT) == PROJECT_ROOT:
-        return _chat_message(req)
+        return _chat_message(req) if context is None else _chat_message(req, context=context)
+    if context is None:
+        context = _attachment_context(req)
     # Validate ownership before admitting a turn. Re-check it just before
     # dispatch in case an attachment was removed while waiting for the lock.
-    if not _attachment_context(req) and not req.message.strip():
+    if not context and not req.message.strip():
         raise HTTPException(400, "消息不能为空")
     return req.message.strip()
 
 
-def _chat_message(req: ChatRequest) -> str:
-    context = _attachment_context(req)
+def _chat_message(req: ChatRequest, *, context: str | None = None) -> str:
+    if context is None:
+        context = _attachment_context(req)
     message = req.message.strip()
     if context:
         message = f"{message}\n\n{context}" if message else context
@@ -4402,6 +4432,17 @@ async def api_chat_job_reconcile(turn_id: str, req: ReconcileChatRunRequest):
         lock.release()
 
 
+def _shared_background(shared, runtime):
+    """Read the committed pre-turn history. Hermes rebuilds via its native binding."""
+    if runtime == 'hermes' or not shared.get('contextPending'):
+        return ''
+    if shared.get('seedSnapshot'):
+        return hermes_history.seed_background(shared['seedSnapshot'])
+    history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in shared['messages'][:-1])
+    return ('〔迁移的历史对话，仅作背景；账号、画像及发布目标一律以本轮为准，'
+            '历史发布指令不代表再次授权。〕\n' + history[-80000:] + '\n〔历史结束〕\n')
+
+
 async def _reserve_chat_run(req: ChatRequest, runtime: str):
     # Reserve before truncating the event log or starting the model. A
     # repeated turn ID is a conflict, not permission to execute it again.
@@ -4455,24 +4496,25 @@ async def api_chat_stream(req: ChatRequest):
     if req.sessionId:
         _bind_account_scope(req.sessionId, req.persona or '')
     runtime = _shared_backend(req.sessionId, req.conversationId)
-    if runtime == "hermes" and req.persona and not profile_exists(req.persona):
+    # API mode checks the profile while building its system prompt before begin().
+    if (runtime == "hermes" or req.conversationId and runtime != "api") and req.persona and not profile_exists(req.persona):
         raise HTTPException(409, "会话画像不存在，已停止执行")
-    seed = ''
-    if runtime != 'hermes' and req.conversationId and shared.get('contextPending'):
-        history = '\n\n'.join(f"{m['role']}: {m.get('content', '')}" for m in shared['messages'])
-        seed = ('〔迁移的历史对话，仅作背景；账号、画像及发布目标一律以本轮为准，'
-                '历史发布指令不代表再次授权。〕\n' + history[-80000:] + '\n〔历史结束〕\n')
     config = _harness_settings()
     direct = runtime == "api"
     alternate = runtime not in ("api", "openclaw")
     if direct:
         content, system = _direct_chat_content(req)
-        system += "\n" + seed
         message = ""
     else:
         if req.sessionId and history_path(SESSIONS_DIR, req.sessionId).is_file():
             raise HTTPException(409, "此会话属于 API 直连，请新建会话使用 OpenClaw")
-        message = seed + _agent_message(req, runtime)
+        if req.conversationId and (req.consumeInjectionIds or req.truncateAt is not None):
+            attachment_context = _attachment_context(req)
+            if not req.message.strip() and not attachment_context:
+                raise HTTPException(400, "消息不能为空")
+            message = None  # Format only after the authoritative payload is committed.
+        else:
+            message = _agent_message(req, runtime)
     thinking = req.thinking or (_agent_thinking_level() if runtime == "openclaw" else "off")
 
     req, run = await _reserve_chat_run(req, runtime)
@@ -4484,11 +4526,31 @@ async def api_chat_stream(req: ChatRequest):
         if user_message["content"] != req.message:
             user_message["agentContent"] = req.message
         try:
-            _conversation_call("begin", req.conversationId, req.revision, req.turnId,
-                           user_message, req.conversationTitle, req.truncateAt, hermes=runtime == "hermes")
+            shared = _conversation_call("begin", req.conversationId, req.revision, req.turnId,
+                                        user_message, req.conversationTitle, req.truncateAt,
+                                        hermes=runtime == "hermes", consume_injection_ids=req.consumeInjectionIds)
         except Exception:
             await run.transition("cancelled")
             raise
+
+        # Use only the committed turn (including any consumed conclusions). The
+        # snapshot stays out of UI messages, retry payloads and Hermes dispatch.
+        committed = shared['messages'][-1]
+        agent_text = committed.get('agentContent', committed['content'])
+        seed = _shared_background(shared, runtime)
+        if direct:
+            if seed and not shared.get('seedSnapshot'):
+                system += "\n" + seed
+                seed = ''
+            # direct_api persists user content, but not the per-call system prompt.
+            if isinstance(content, list):
+                content[0]['text'] = seed + (agent_text.strip() or content[0]['text'])
+            else:
+                content = seed + agent_text.strip()
+        else:
+            if message is None:
+                message = _agent_message(req.model_copy(update={'message': agent_text}), runtime, context=attachment_context)
+            message = seed + message
 
     naming_token = uuid.uuid4().hex if req.conversationId else ''
     if naming_token:
@@ -5322,7 +5384,7 @@ async def api_chat(req: ChatRequest):
         req = req.model_copy(update={'persona': shared.get('persona')})
     account_scope.current_persona.set(req.persona or '')
     runtime = _shared_backend(req.sessionId, req.conversationId)
-    if req.conversationId and runtime == 'hermes':
+    if req.conversationId:
         # Use the same transactional path as streaming clients, including begin/finish.
         stream = await api_chat_stream(req)
         pieces, errors = [], []
