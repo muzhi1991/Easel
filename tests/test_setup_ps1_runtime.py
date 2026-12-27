@@ -153,3 +153,24 @@ def test_gateway_wait_stops_on_elapsed_budget(shell, tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     value = json.loads(next(line[5:] for line in result.stdout.splitlines() if line.startswith('JSON:')))
     assert value['ready'] is False and value['seconds'] < 2
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+@pytest.mark.parametrize('tui', [True, False])
+def test_machine_output_excludes_python_warnings(shell, tmp_path, tui):
+    source = SETUP.read_text(encoding='utf-8-sig')
+    assert '$seedResult.Stdout | ConvertFrom-Json' in source
+    assert 'Get-NormalizedLines $workspaceResult.Stdout' in source
+    assert source.count('Get-NormalizedLines $planResult.Stdout') == 2
+    result = probe(shell, tmp_path, f"""
+$Python={ps_literal(sys.executable)}
+$script:TuiEnabled=${str(tui).lower()}
+function Update-TuiDetailsFromKeys {{ return $false }}
+$seedResult=Invoke-PythonStdinCapture 'import sys,json;print(json.dumps(dict(ok=42)));print("warning",file=sys.stderr)' @('-')
+$seed=$seedResult.Stdout | ConvertFrom-Json
+$workspaceResult=Invoke-NativeCapture $Python @('-c', "import sys;print('real path');print('wrong path',file=sys.stderr)")
+$workspace=Get-NormalizedLines $workspaceResult.Stdout | Select-Object -Last 1
+Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject @{{value=$seed.ok;path=$workspace;warning=$seedResult.Stderr}}))
+""")
+    assert result['value'] == 42 and result['path'] == 'real path'
+    assert 'warning' in result['warning']

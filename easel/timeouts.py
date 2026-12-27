@@ -58,3 +58,19 @@ TIMEOUT_ACCOUNT_WHOAMI = 60         # 通用 Web 平台账号身份校验
 TIMEOUT_ACCOUNT_WHOAMI_SLOW = 95    # 视频号(30s 导航 + 45s 身份等待)与 X(30s 导航 + 20s 稳定) + 浏览器启停缓冲
 
 TIMEOUT_RUN_STORE = 5           # 本地任务账本等待 SQLite 写锁的上限
+
+
+TIMEOUT_WINDOWS_GATEWAY_START = 120
+TIMEOUT_GATEWAY_RESTART_OVERHEAD = 30
+
+
+def gateway_restart_timeout(windows, configured):
+    """Allow the script's entire startup budget plus process stop and probing."""
+    budget = TIMEOUT_GATEWAY_START
+    if windows:
+        try:
+            seconds = int(configured or '')
+        except ValueError:
+            seconds = 0
+        budget = seconds if 15 <= seconds <= 600 else TIMEOUT_WINDOWS_GATEWAY_START
+    return budget + TIMEOUT_GATEWAY_RESTART_OVERHEAD

@@ -837,15 +837,19 @@ function Invoke-NativeCapture([string]$Exe, [string[]]$Arguments) {
         if ($script:TuiEnabled) {
             return Invoke-TuiProcessCapture $Exe $Arguments
         }
-        $out = (& $Exe @Arguments 2>&1 | Out-String)
+        $lines = @(& $Exe @Arguments 2>&1)
         $code = $LASTEXITCODE
+        $stdout = $lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Out-String
+        $stderr = $lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Out-String
     } catch {
-        $out = ($_ | Out-String)
+        $stdout = ''
+        $stderr = ($_ | Out-String)
         $code = 1
     } finally {
         $ErrorActionPreference = $prev
     }
-    return [pscustomobject]@{ Ok = ($code -eq 0); Output = $out; Code = $code }
+    return [pscustomobject]@{ Ok = ($code -eq 0); Output = $stdout + $stderr;
+                              Stdout = $stdout; Stderr = $stderr; Code = $code }
 }
 
 function Invoke-PythonStdinCapture([string]$Code, [string[]]$Arguments) {
@@ -855,13 +859,16 @@ function Invoke-PythonStdinCapture([string]$Code, [string[]]$Arguments) {
         if ($script:TuiEnabled) {
             return Invoke-TuiProcessCapture $Python $Arguments $Code
         }
-        $out = $Code | & $Python @Arguments 2>&1 | Out-String
+        $lines = @($Code | & $Python @Arguments 2>&1)
         $code = $LASTEXITCODE
+        $stdout = $lines | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Out-String
+        $stderr = $lines | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | Out-String
     } catch {
-        $out = ($_ | Out-String)
+        $stdout = ''
+        $stderr = ($_ | Out-String)
         $code = 1
     } finally { $ErrorActionPreference = $prev }
-    return [pscustomobject]@{ Ok = ($code -eq 0); Output = $out; Code = $code }
+    return [pscustomobject]@{ Ok = ($code -eq 0); Stdout = $stdout; Stderr = $stderr; Code = $code }
 }
 
 # faster-whisper 依赖 onnxruntime；onnxruntime 只发 wheel 不发 sdist，Windows wheel 目前只到 CPython 3.14。
@@ -886,7 +893,7 @@ function Test-OpenClawSupport([string[]]$SubCommand, [string]$Needle) {
     $cacheKey = ($SubCommand -join ' ') + '|' + $Needle
     if (-not $script:OcCaps.ContainsKey($cacheKey)) {
         $r = Invoke-OpenClawRaw (@('--profile','easel') + $SubCommand + @('--help'))
-        $script:OcCaps[$cacheKey] = ($r.Output -match [regex]::Escape($Needle))
+        $script:OcCaps[$cacheKey] = ($r.Stdout -match [regex]::Escape($Needle))
     }
     return $script:OcCaps[$cacheKey]
 }
@@ -931,7 +938,7 @@ for key, value in updates.items():
         Add-Warning '技能目录预算' '配置或环境覆盖不可解析；保留现状，不盲写' 'easel doctor'
         return
     }
-    $plan = Get-NormalizedLines $planResult.Output
+    $plan = Get-NormalizedLines $planResult.Stdout
     foreach ($line in $plan) {
         if ($line -match '^(skills\.limits\.(?:maxSkillsInPrompt|maxSkillsPromptChars))=([0-9]+)$') {
             Set-OpenClawConfig $matches[1] $matches[2] -Json -Label '技能目录预算'
@@ -962,7 +969,7 @@ for key, value in plan.items():
         Add-Warning '后台通知与辅助模型' '配置不可解析，已保留现状' 'easel doctor'
         return
     }
-    $plan = Get-NormalizedLines $planResult.Output
+    $plan = Get-NormalizedLines $planResult.Stdout
     foreach ($line in $plan) {
         if ($line -match '^(tools\.exec\.notifyOnExit|tools\.loopDetection\.enabled|agents\.defaults\.(?:compaction\.maxActiveTranscriptBytes|utilityModel))=(.+)$') {
             $key = $matches[1]
@@ -978,7 +985,7 @@ function Set-OpenClawConfigQuiet([string]$Key, $Value, [switch]$Json) {
     $arguments = @('--profile','easel','config','set',$Key,$Value)
     if ($Json) { $arguments += '--strict-json' }
     $result = Invoke-OpenClawRaw $arguments
-    $quietLines = @(Get-NormalizedLines $result.Output)
+    $quietLines = @(Get-NormalizedLines $result.Stdout)
     if ($result.Ok -and ($quietLines.Count -eq 0 -or ($quietLines | Where-Object { $_ -ne 'No change' }))) { $script:OpenClawConfigChanged = $true }
     return $result.Ok
 }
@@ -1061,7 +1068,7 @@ print(json.dumps(p))
     $seedResult = Invoke-PythonStdinCapture $seed @('-')
     Remove-Item Env:A_BASE_URL, Env:A_API_KEY, Env:A_HDR, Env:A_VER, Env:A_PREFIX -ErrorAction SilentlyContinue
     if (-not $seedResult.Ok) { Add-Warning 'Anthropic 模型配置' '生成 provider 配置失败，已保留现状' 'easel doctor'; return }
-    Set-OpenClawConfigBatch @(@{ path = 'models.providers.anthropic'; value = ($seedResult.Output | ConvertFrom-Json) })
+    Set-OpenClawConfigBatch @(@{ path = 'models.providers.anthropic'; value = ($seedResult.Stdout | ConvertFrom-Json) })
 }
 
 # Write-Host "`nEasel · Windows 安装向导"
@@ -1199,7 +1206,7 @@ if ($SkipOpenClaw) {
 } else {
 Step '6/8' '初始化 Easel profile' '独立配置、独立 workspace、独立 Gateway'
 Info '准备 Easel OpenClaw profile...'
-$onboardHelp = (Invoke-NativeCapture 'openclaw' @('onboard','--help')).Output
+$onboardHelp = (Invoke-NativeCapture 'openclaw' @('onboard','--help')).Stdout
 $onboardArgs = @('--profile','easel','onboard','--non-interactive','--mode','local','--accept-risk')
 foreach ($flag in @('--skip-health','--skip-channels','--skip-skills','--skip-ui','--skip-hooks','--skip-search','--skip-daemon')) {
     if ($onboardHelp -match [regex]::Escape($flag)) { $onboardArgs += $flag }
@@ -1235,7 +1242,7 @@ try {
     [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
     if ($script:TuiEnabled) {
         $workspaceResult = Invoke-NativeCapture $Python @((Join-Path $Root 'easel\openclaw_workspace.py'))
-        if ($workspaceResult.Ok) { $workspace = (Get-NormalizedLines $workspaceResult.Output | Select-Object -Last 1) }
+        if ($workspaceResult.Ok) { $workspace = (Get-NormalizedLines $workspaceResult.Stdout | Select-Object -Last 1) }
         elseif ($workspaceResult.Output) { Add-TuiMessage ($workspaceResult.Output | Select-Object -Last 3) 'Red' }
     } else {
         $wsOut = & $Python (Join-Path $Root 'easel\openclaw_workspace.py')

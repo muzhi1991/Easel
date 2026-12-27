@@ -553,3 +553,46 @@ def test_setup_ps1_tui_uses_utf8_for_braille_spinner_and_restores_encoding() -> 
     assert "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false" in text
     assert "function Restore-TuiConsoleEncoding" in text
     assert "Restore-TuiConsoleEncoding" in text[text.index("function Show-Summary"):text.index("function Write-InstallReport")]
+
+
+def test_gateway_restart_requires_unique_identity_and_never_forces_port():
+    from easel.timeouts import TIMEOUT_WINDOWS_GATEWAY_START, gateway_restart_timeout
+    source = _read(GATEWAY_PS1)
+    process = source[source.index('function Test-EaselGatewayCommand'):source.index('switch ($args[0])')]
+    assert '[regex]::Escape($ProfileName)' in process
+    assert 'Select-Object -First' not in process
+    assert process.index('$candidates.Count -gt 1') < process.index('Stop-Process')
+    assert 'gateway run --force' not in source
+    assert f'$GatewayStartTimeoutSec = {TIMEOUT_WINDOWS_GATEWAY_START}' in source
+    assert gateway_restart_timeout(True, '600') > 600
+    assert gateway_restart_timeout(True, '601') == gateway_restart_timeout(True, None)
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+def test_gateway_profile_and_subcommand_boundaries(tmp_path, shell):
+    executable = shutil.which(shell)
+    if not executable:
+        pytest.skip(f'{shell} unavailable')
+    source = _read(GATEWAY_PS1)
+    functions = source[source.index('function Test-EaselGatewayCommand'):source.index('switch ($args[0])')]
+    script = tmp_path / 'match.ps1'
+    script.write_text(functions + r"""
+$ErrorActionPreference = 'Stop'
+$ProfileName = 'easel'
+foreach ($line in @('node openclaw --profile easel gateway',
+                    '"C:\Program Files\node.exe" "C:\Program Files\openclaw.mjs" --profile="easel" gateway run --bind loopback',
+                    "node openclaw.js --profile 'easel' gateway run --allow-unconfigured")) {
+    if (!(Test-EaselGatewayCommand $line)) { throw "missed $line" }
+}
+foreach ($suffix in @('easel-dev gateway', 'easel-test gateway', 'easel gateway-status',
+                      'easel config gateway', 'easel gateway stop', 'easel gateway run --profile other',
+                      'Easel gateway', 'easel gateway run --other')) {
+    if (Test-EaselGatewayCommand "node openclaw --profile $suffix") { throw "unexpected $suffix" }
+}
+function Get-CimInstance { @([pscustomobject]@{CommandLine='node openclaw --profile easel gateway run'}) * 2 }
+function Stop-Process { throw 'unexpected stop' }
+try { Stop-Gateway; throw 'missing refusal' } catch { if ($_ -notmatch '无法唯一确认') { throw } }
+""", encoding='utf-8-sig')
+    result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script)],
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stdout + result.stderr

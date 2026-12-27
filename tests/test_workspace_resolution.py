@@ -290,11 +290,12 @@ def test_sync_sh_takes_last_line_only():
 
 
 @pytest.fixture
-def unlinked_pipeline(tmp_path):
+def unlinked_pipeline(tmp_path, monkeypatch):
     """Exercise fallback resolution without the developer installation's .easel-workspace link."""
     import importlib.util
     import shutil
 
+    monkeypatch.setattr(sys, "path", sys.path.copy())
     root = tmp_path / "install"
     script = root / VIDEO_PIPELINE.relative_to(PROJECT_ROOT)
     script.parent.mkdir(parents=True)
@@ -340,3 +341,14 @@ def test_no_hardcoded_workspace_targets(path):
         if bad in code:
             assert "openclaw_workspace" in code, \
                 f"{path.name} 仍硬编码 {bad!r} 且没有走统一解析器"
+
+
+def test_video_pipeline_instance_link_precedes_runtime_and_workspace(unlinked_pipeline, monkeypatch, tmp_path):
+    target = tmp_path / 'instance'
+    target.mkdir()
+    (target / '.easel-instance').touch()
+    (tmp_path / 'install/.easel-workspace').symlink_to(target, target_is_directory=True)
+    monkeypatch.setenv('EASEL_AGENT_RUNTIME', 'codex')
+    monkeypatch.setenv('EASEL_ROOT', str(PROJECT_ROOT))
+    monkeypatch.setenv('EASEL_OPENCLAW_WORKSPACE', str(tmp_path / 'other'))
+    assert unlinked_pipeline._workspace_root() == target

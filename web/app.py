@@ -57,7 +57,7 @@ from easel.timeouts import (
     TIMEOUT_ACCOUNT_WHOAMI, TIMEOUT_ACCOUNT_WHOAMI_SHORT,
     TIMEOUT_ACCOUNT_WHOAMI_SLOW, TIMEOUT_ACCOUNT_WHOAMI_XHS,
     TIMEOUT_CHAT, TIMEOUT_CHAT_MEDIA, TIMEOUT_DIRECT, TIMEOUT_ENV_INSPECTION,
-    TIMEOUT_PRODUCE,
+    TIMEOUT_PRODUCE, gateway_restart_timeout,
 )
 from easel.manual_publish import build_package, publishing_mode
 from easel import remotion_env
@@ -1574,7 +1574,8 @@ async def api_gateway_restart():
         r = await asyncio.get_event_loop().run_in_executor(
             None,
             lambda: subprocess.run(cmd, cwd=str(PROJECT_ROOT), capture_output=True,
-                                   text=True, timeout=120, env=_proxy_env()),
+                                   text=True, timeout=gateway_restart_timeout(
+                                       os.name == "nt", os.getenv("EASEL_GATEWAY_START_TIMEOUT_SEC")), env=_proxy_env()),
         )
     except subprocess.TimeoutExpired:
         # 超时返回提示而不是 500：网关可能只是起得慢，用户刷新一下就好。

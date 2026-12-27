@@ -14,7 +14,7 @@ function Invoke-NativeCapturePS([string]$Exe, [string[]]$Arguments) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = (& $Exe @Arguments 2>&1 | Out-String)
+        $out = (& $Exe @Arguments 2>&1 | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | Out-String)
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -26,7 +26,7 @@ function Invoke-NativeCapturePS([string]$Exe, [string[]]$Arguments) {
 # 这里曾经用 PowerShell 重新实现过一遍 OpenClaw 的 resolveGatewayPort（FNV-1a 哈希、
 # 配置文件读取、环境变量优先级）。那样一来同一个端口就有三份独立实现：这里、
 # easel/gateway_endpoint.py、以及 OpenClaw 自己。三份只要有一份跟不上版本变化就错配，
-# 而下面的 start 带 --force —— 错配的后果不是探不通，而是**杀掉占用那个端口的别人家
+# 旧版 start 带 --force —— 错配的后果不是探不通，而是**杀掉占用那个端口的别人家
 # gateway**（Linux 侧实测发生过：老版 OpenClaw 不认 profile 哈希端口、照旧绑 18789，
 # --force 就把默认 profile 的健康进程干掉了）。单一真相源在 Python 那边，这里只负责问。
 function Get-EaselPython {
@@ -69,7 +69,7 @@ if ($Port -le 0) {
 }
 # 把解析结果**无条件**钉给 OpenClaw：gateway 进程只认 OPENCLAW_GATEWAY_PORT。
 # 以前只在 EASEL_GATEWAY_PORT 显式设置时才透传，于是平时探测端口与实际绑定端口是
-# 两份独立推导。无条件透传后两边同源，--force 最多只会动我们自己这个端口。
+# 两份独立推导。无条件透传后两边同源，启动时也不允许强占其他进程的端口。
 $env:OPENCLAW_GATEWAY_PORT = "$Port"
 
 function Test-Gateway {
@@ -86,16 +86,40 @@ if ([int]::TryParse($env:EASEL_GATEWAY_START_TIMEOUT_SEC, [ref]$configuredTimeou
     $GatewayStartTimeoutSec = $configuredTimeout
 }
 
+function Test-EaselGatewayCommand([string]$CommandLine) {
+    # Accept only the node entrypoint and argument order used by this launcher.
+    # A quoted path may contain spaces. Never accept a second profile override.
+    $node = '(?i:"(?:[^"]*[\\/])?node(?:\.exe)?"|(?:[^\s"]*[\\/])?node(?:\.exe)?)'
+    $entry = 'openclaw(?:\.m?js|[\\/]dist[\\/]entry\.js)?'
+    $scriptPath = '(?:"(?:[^"]*[\\/])?' + $entry + '"|(?:[^\s"]*[\\/])?' + $entry + ')'
+    $name = [regex]::Escape($ProfileName)
+    $value = '(?:"' + $name + '"|''' + $name + '''|' + $name + ')'
+    $pattern = '^\s*' + $node + '\s+' + $scriptPath + '\s+--profile(?:\s+|=)' + $value +
+               '\s+gateway(?:\s+run)?(?:\s+--(?:force|allow-unconfigured|bind\s+loopback))*\s*$'
+    return $CommandLine -cmatch $pattern
+}
+
 function Get-GatewayProcess {
     Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
-        Where-Object { $_.CommandLine -match "openclaw.*--profile\s+$ProfileName.*gateway" } |
-        Select-Object -First 1
+        Where-Object { Test-EaselGatewayCommand $_.CommandLine }
 }
 
 function Stop-Gateway {
-    $process = Get-GatewayProcess
-    if ($process) { Stop-Process -Id $process.ProcessId -Force; Write-Host '[easel] Gateway stopped' }
-    else { Write-Host '[easel] Gateway was not running' }
+    $candidates = @(Get-GatewayProcess)
+    if ($candidates.Count -gt 1 -or ($candidates.Count -eq 0 -and (Test-Gateway))) {
+        throw "[easel] 无法唯一确认 $ProfileName 的 Gateway 进程，已取消强制停止，请手动核对。"
+    }
+    if (!$candidates.Count) {
+        Write-Warning "[easel] 没有可确认属于 $ProfileName 的 Gateway，未停止任何进程。"
+        return
+    }
+    $target = $candidates[0]
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($target.ProcessId)"
+    if (!$current -or !$target.CreationDate -or $current.CreationDate -ne $target.CreationDate -or $current.CommandLine -cne $target.CommandLine) {
+        throw '[easel] Gateway 进程已变化，已取消停止。'
+    }
+    Stop-Process -Id $target.ProcessId -Force
+    Write-Host '[easel] Gateway stopped'
 }
 
 switch ($args[0]) {
@@ -103,7 +127,7 @@ switch ($args[0]) {
         if (Test-Gateway) { Write-Host '[easel] Gateway already running'; break }
         New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
         Write-Host "[easel] Starting Easel gateway (profile: $ProfileName, port: $Port)..."
-        $command = "openclaw --profile $ProfileName gateway run --force --allow-unconfigured --bind loopback"
+        $command = "openclaw --profile $ProfileName gateway run --allow-unconfigured --bind loopback"
         Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-Command', $command `
             -WorkingDirectory $Root -RedirectStandardOutput $LogFile -RedirectStandardError $ErrorLogFile -WindowStyle Hidden | Out-Null
         $ready = $false
