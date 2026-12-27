@@ -1016,6 +1016,7 @@ def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, 
     from easel import persona
     monkeypatch.setattr(persona, 'PROFILES_DIR', tmp_path / 'profiles')
     (persona.PROFILES_DIR / 'target').mkdir(parents=True)
+    (persona.PROFILES_DIR / 'second').mkdir(parents=True)
     db = web._conversations()
     ref = upload(sandbox, 'origin', 'origin.txt', b'retry-private')
     source = db.create(dict(id='shared_origin', created=1, title='title'))
@@ -1033,7 +1034,7 @@ def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, 
     send(sandbox, target, 'retry', 'visible', attachments=[duplicate_slash], truncateAt=0)
     assert 'retry-private' in str(calls[-1]) and 'hidden' not in str(calls[-1][1:])
     assert db.get(target['id'])['transferredAttachments'] == [ref['path']]
-    retransferred = db.transfer(target['id'], db.get(target['id'])['revision'], 'target', copy=True)
+    retransferred = db.transfer(target['id'], db.get(target['id'])['revision'], 'second', copy=True)
     send(sandbox, retransferred, 'retry2', 'visible', attachments=[duplicate_slash], truncateAt=0)
     assert 'retry-private' in str(calls[-1])
     send(sandbox, target, 'next')
@@ -1136,7 +1137,7 @@ def test_empty_edited_retry_rejects_and_preserves_history_for_conclusions_and_hi
     send(sandbox, target, 'second', 'second-prompt', displayMessage='second visible')
     before = db.get(target['id'])
     before_calls = len(calls)
-    hidden = before['messages'][0].get('agentContent') or 'replacement-hidden-prompt'
+    hidden = before['messages'][0]['agentContent'] if with_conclusion else 'replacement-hidden-prompt'
     # Empty visible edit must never pass via injected conclusion wrapper or hidden agentContent.
     send(sandbox, target, 'empty_edit', hidden, displayMessage='', truncateAt=0, status=409)
     after = db.get(target['id'])
