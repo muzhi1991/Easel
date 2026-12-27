@@ -174,3 +174,78 @@ Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject @{{value=$seed.ok
 """)
     assert result['value'] == 42 and result['path'] == 'real path'
     assert 'warning' in result['warning']
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+def test_no_change_diagnostics_and_plain_provider_defaults(shell, tmp_path):
+    result = probe(shell, tmp_path, f"""
+$script:TuiEnabled=$false
+$env:TEMP={ps_literal(tmp_path)}
+function Test-OpenClawSupport {{ return $true }}
+function Invoke-OpenClawRaw {{
+    return Invoke-NativeCapture {ps_literal(sys.executable)} @('-c', "import sys;print('No change');print('warning',file=sys.stderr)")
+}}
+Set-OpenClawConfig 'test' 'value'
+Set-OpenClawConfigBatch @(@{{ path='models.test'; value='ok' }})
+[void](Set-OpenClawConfigQuiet 'test' 'value')
+function Read-Secret {{ return 'test' }}
+function Read-Host {{ return '' }}
+$file=Join-Path $env:TEMP 'test.env'
+Save-ProviderInput 0 $file
+Save-ProviderInput 1 $file
+Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject @{{changed=$script:OpenClawConfigChanged;env=(Get-Content $file -Raw)}}))
+""")
+    assert result['changed'] is False
+    for pair in ('OPENAI_BASE_URL=https://api.openai.com/v1', 'OPENAI_MODEL=gpt-4o',
+                 'CLAUDE_MODEL=anthropic/claude-sonnet-4-6'):
+        assert pair in result['env']
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+@pytest.mark.parametrize('mode', ['empty', 'other-port', 'wrong-pid', 'changed', 'netstat-other', 'netstat-ok', 'ok'])
+def test_gateway_only_stops_verified_listener(shell, mode, tmp_path):
+    executable = shutil.which(shell)
+    if not executable:
+        pytest.skip(f'{shell} unavailable')
+    source = (ROOT / 'scripts/gateway.ps1').read_text(encoding='utf-8-sig')
+    helpers = source[source.index('function Test-EaselGatewayCommand'):source.index('switch ($args[0])')]
+    script = tmp_path / 'listener.ps1'
+    script.write_text(helpers + r"""
+$ErrorActionPreference='Stop'
+$ProfileName='easel'
+$Port=37289
+$mode=$args[0]
+$script:reads=0
+function Get-CimInstance {
+    [pscustomobject]@{ProcessId=123;CreationDate=42;CommandLine='node openclaw --profile easel gateway run'}
+}
+function Get-NetTCPConnection {
+    param($LocalPort, $State)
+    if ($mode -like 'netstat-*') { throw 'no NetTCPIP' }
+    if ($LocalPort -ne 37289 -or $State -ne 'Listen') { throw 'invalid filter' }
+    if ($mode -eq 'empty') { return }
+    $script:reads++
+    $owner=123
+    if ($mode -eq 'wrong-pid' -or ($mode -eq 'changed' -and $script:reads -gt 1)) { $owner=234 }
+    $actualPort=37289
+    if ($mode -eq 'other-port') { $actualPort=39001 }
+    [pscustomobject]@{LocalPort=$actualPort;State='Listen';OwningProcess=$owner}
+}
+function netstat.exe {
+    $global:LASTEXITCODE=0
+    '  TCP 127.0.0.1:39001 0.0.0.0:0 LISTENING 123'
+    '  TCP 127.0.0.1:137289 0.0.0.0:0 LISTENING 123'
+    '  TCP 127.0.0.1:12345 127.0.0.1:37289 ESTABLISHED 123'
+    if ($mode -eq 'netstat-ok') { '  TCP [::1]:37289 [::]:0 LISTENING 123' }
+}
+function Stop-Process { param($Id,[switch]$Force) Set-Content -Path "$PSScriptRoot/killed" -Value $Id }
+Stop-Gateway
+""", encoding='utf-8-sig')
+    r = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script), mode],
+                       capture_output=True, text=True, errors='replace', timeout=15)
+    killed = tmp_path / 'killed'
+    if mode in ('ok', 'netstat-ok'):
+        assert r.returncode == 0 and killed.read_text().strip() == '123', r.stderr
+    else:
+        assert r.returncode != 0 and not killed.exists(), r.stdout + r.stderr
+        assert '37289' in r.stderr + r.stdout

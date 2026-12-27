@@ -50,14 +50,12 @@ $script:TuiSpinnerPosition = $null
 $script:TuiPreviousOutputEncoding = $null
 $script:TuiDetailsExpanded = $false
 
-function Add-TuiMessage([string]$Message, [string]$Color = 'Cyan', [switch]$KeepAll) {
+function Add-TuiMessage([string]$Message, [string]$Color = 'Cyan') {
     if (-not $script:TuiEnabled) { return }
     foreach ($line in @((Get-NormalizedLines $Message))) {
         [void]$script:TuiMessages.Add([pscustomobject]@{ Text = $line; Color = $Color })
     }
-    if (-not $KeepAll) {
-        while ($script:TuiMessages.Count -gt 14) { $script:TuiMessages.RemoveAt(0) }
-    }
+    while ($script:TuiMessages.Count -gt 14) { $script:TuiMessages.RemoveAt(0) }
 }
 
 function Info($Message) {
@@ -329,6 +327,22 @@ function Read-TuiInput([string]$Prompt, [switch]$Secret) {
     return [Console]::ReadLine()
 }
 
+function Save-ProviderInput([int]$providerChoice, [string]$envPath) {
+    if ($providerChoice -eq 1) {
+        $key = Read-Secret 'OpenAI API Key（不会回显）'
+        $url = Read-TuiInput 'Base URL [https://api.openai.com/v1]'
+        if ([string]::IsNullOrWhiteSpace($url)) { $url = 'https://api.openai.com/v1' }
+        $model = Read-TuiInput '模型 [gpt-4o]'
+        if ([string]::IsNullOrWhiteSpace($model)) { $model = 'gpt-4o' }
+        Add-Content $envPath "`nOPENAI_API_KEY=$key`nOPENAI_BASE_URL=$url`nOPENAI_MODEL=$model" -Encoding UTF8
+    } elseif ($providerChoice -eq 0) {
+        $key = Read-Secret 'Anthropic API Key（不会回显）'
+        $model = Read-TuiInput '模型 [anthropic/claude-sonnet-4-6]'
+        if ([string]::IsNullOrWhiteSpace($model)) { $model = 'anthropic/claude-sonnet-4-6' }
+        Add-Content $envPath "`nANTHROPIC_API_KEY=$key`nCLAUDE_MODEL=$model" -Encoding UTF8
+    }
+}
+
 function Set-TuiStepStatus([string]$Index, [string]$Status, [string]$Title = '') {
     if (-not $script:TuiEnabled) { return }
     foreach ($step in $script:TuiSteps) {
@@ -483,7 +497,11 @@ function Read-InstallLogTail([string]$Path) {
     } finally { $reader.Dispose() }
 }
 
-function Write-NativeOutput([string]$Text) {
+function Write-NativeOutput([string]$Text, [string]$Diagnostics) {
+    if ($Diagnostics) {
+        if ($script:TuiEnabled) { Add-TuiMessage $Diagnostics 'Yellow' }
+        else { Write-Host $Diagnostics -ForegroundColor Yellow }
+    }
     $lines = @(Get-NormalizedLines $Text)
     $emitted = $false
     foreach ($line in $lines) {
@@ -678,7 +696,7 @@ function Install-RequiredCommand($Name, $PackageId, $Hint) {
     $wingetArgs = @('install','--id',$PackageId,'--exact','--accept-source-agreements','--accept-package-agreements')
     if ($script:TuiEnabled) {
         $winget = Invoke-NativeCapture 'winget' $wingetArgs
-        [void](Write-NativeOutput $winget.Output)
+        [void](Write-NativeOutput $winget.Stdout $winget.Stderr)
         if (-not $winget.Ok) { Fail "$Name 自动安装失败。$Hint" }
     } else {
         & winget @wingetArgs
@@ -904,7 +922,7 @@ function Set-OpenClawConfig([string]$Key, $Value, [switch]$Json, [string]$Label,
     if ($Json) { $arguments += '--strict-json' }
     $r = Invoke-OpenClawRaw $arguments
     if ($r.Ok) {
-        if (Write-NativeOutput $r.Output) { $script:OpenClawConfigChanged = $true }
+        if (Write-NativeOutput $r.Stdout $r.Stderr) { $script:OpenClawConfigChanged = $true }
         return
     }
     $first = (($r.Output -split "`n") | Where-Object { $_ } | Select-Object -First 1)
@@ -1018,7 +1036,7 @@ function Set-OpenClawConfigBatch($Operations, [string]$Label = 'OpenClaw 配置'
             for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
                 $r = Invoke-OpenClawRaw $arguments
                 if ($r.Ok) {
-                    if (Write-NativeOutput $r.Output) { $script:OpenClawConfigChanged = $true }
+                    if (Write-NativeOutput $r.Stdout $r.Stderr) { $script:OpenClawConfigChanged = $true }
                     return
                 }
                 $isTransientReadFailure = "$($r.Output)" -match '(?i)config could not be read|could not read.*openclaw\.json|无法读取.*配置'
@@ -1197,7 +1215,7 @@ if ($SkipOpenClaw) {
     Step '6/8' '准备执行引擎设置' '进入 Web 后选择已安装的 Agent；不迁移原生凭证'
     if ($script:TuiEnabled) {
         $engineSetup = Invoke-NativeCapture $Python @('-m','easel.installation',$Root,'api')
-        [void](Write-NativeOutput $engineSetup.Output)
+        [void](Write-NativeOutput $engineSetup.Stdout $engineSetup.Stderr)
         if (-not $engineSetup.Ok) { Fail '执行引擎设置初始化失败；已有配置未覆盖，请检查文件后重试。' }
     } else {
         & $Python -m easel.installation $Root api
@@ -1213,7 +1231,7 @@ foreach ($flag in @('--skip-health','--skip-channels','--skip-skills','--skip-ui
 }
 if ($onboardHelp -match '--no-install-daemon' -and $onboardHelp -notmatch '--skip-daemon') { $onboardArgs += '--no-install-daemon' }
 $onboard = Invoke-NativeCapture 'openclaw' $onboardArgs
-[void](Write-NativeOutput $onboard.Output)
+[void](Write-NativeOutput $onboard.Stdout $onboard.Stderr)
 # onboard 失败且 profile 配置确实不存在才算致命：没有 profile 后面每一条 config set
 # 都会失败，没有可以 fail-soft 进去的东西。
 if (-not $onboard.Ok -and -not (Test-Path (Join-Path $env:USERPROFILE '.openclaw-easel\openclaw.json'))) {
@@ -1319,24 +1337,14 @@ if (-not $NonInteractive -and -not [Console]::IsInputRedirected -and
         ) 0
         if ($providerChoice -eq 3 -or $providerChoice -lt 0) {
             Fail '用户放弃安装。'
-        } elseif ($providerChoice -eq 1) {
-            $key = Read-Secret 'OpenAI API Key（不会回显）'
-            $url = Read-TuiInput 'Base URL [https://api.openai.com/v1]'
-            if ([string]::IsNullOrWhiteSpace($url)) { $url = 'https://api.openai.com/v1' }
-            $model = Read-TuiInput '模型 [gpt-4o]'
-            if ([string]::IsNullOrWhiteSpace($model)) { $model = 'gpt-4o' }
-            Add-Content $envPath "`nOPENAI_API_KEY=$key`nOPENAI_BASE_URL=$url`nOPENAI_MODEL=$model" -Encoding UTF8
-        } elseif ($providerChoice -eq 0) {
-            $key = Read-Secret 'Anthropic API Key（不会回显）'
-            $model = Read-TuiInput '模型 [anthropic/claude-sonnet-4-6]'
-            if ([string]::IsNullOrWhiteSpace($model)) { $model = 'anthropic/claude-sonnet-4-6' }
-            Add-Content $envPath "`nANTHROPIC_API_KEY=$key`nCLAUDE_MODEL=$model" -Encoding UTF8
         }
     } else {
         $choice = Read-Host '模型服务：1 Anthropic / 2 OpenAI-compatible / 0 稍后配置 [1]'
-        if ($choice -eq '2') { $key = Read-Secret 'OpenAI API Key（不会回显）'; $url = Read-Host 'Base URL [https://api.openai.com/v1]'; $model = Read-Host '模型 [gpt-4o]'; Add-Content $envPath "`nOPENAI_API_KEY=$key`nOPENAI_BASE_URL=$url`nOPENAI_MODEL=$model" -Encoding UTF8 }
-        elseif ($choice -eq '1' -or [string]::IsNullOrWhiteSpace($choice)) { $key = Read-Secret 'Anthropic API Key（不会回显）'; $model = Read-Host '模型 [anthropic/claude-sonnet-4-6]'; Add-Content $envPath "`nANTHROPIC_API_KEY=$key`nCLAUDE_MODEL=$model" -Encoding UTF8 }
+        $providerChoice = 2
+        if ($choice -eq '2') { $providerChoice = 1 }
+        elseif ($choice -eq '1' -or [string]::IsNullOrWhiteSpace($choice)) { $providerChoice = 0 }
     }
+    Save-ProviderInput $providerChoice $envPath
 }
 $envValues = Read-EnvFile $envPath
 
@@ -1475,7 +1483,12 @@ if ($script:OpenClawConfigChanged) {
 }
 $gw = Invoke-NativeCapture 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
     (Join-Path $Root 'scripts\gateway.ps1'), $gatewayAction)
-[void](Write-NativeOutput $gw.Output)
+if ($gatewayAction -eq 'restart' -and $gw.Code -eq 3) {
+    $gatewayAction = 'start'
+    $gw = Invoke-NativeCapture 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
+        (Join-Path $Root 'scripts\gateway.ps1'), $gatewayAction)
+}
+[void](Write-NativeOutput $gw.Stdout $gw.Stderr)
 # 降级而非中断：gateway 随时可以重启，没理由让一次十几分钟的安装在最后一步作废。
 if (-not $gw.Ok) {
     Add-Warning 'Gateway' "${gatewayAction} 失败" "powershell -File scripts\gateway.ps1 $gatewayAction" 'high'

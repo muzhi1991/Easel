@@ -359,7 +359,8 @@ def test_setup_ps1_normalizes_native_output_before_filtering_no_change() -> None
     assert "function Get-NormalizedLines" in text
     assert "-split '\\r?\\n'" in text
     assert "if ($line -ne 'No change')" in text
-    assert "Write-NativeOutput $r.Output" in text
+    assert text.count("if (Write-NativeOutput $r.Stdout $r.Stderr)") == 2
+    assert "Write-NativeOutput $r.Output" not in text
 
 
 def test_setup_ps1_quiets_dependency_commands_and_keeps_logs() -> None:
@@ -565,6 +566,8 @@ def test_gateway_restart_requires_unique_identity_and_never_forces_port():
     assert 'gateway run --force' not in source
     assert f'$GatewayStartTimeoutSec = {TIMEOUT_WINDOWS_GATEWAY_START}' in source
     assert gateway_restart_timeout(True, '600') > 600
+    for invalid in ('1_5', ' 15', '+15', '１５'):
+        assert gateway_restart_timeout(True, invalid) == gateway_restart_timeout(True, None)
     assert gateway_restart_timeout(True, '601') == gateway_restart_timeout(True, None)
 
 

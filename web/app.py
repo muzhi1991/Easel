@@ -1584,6 +1584,9 @@ async def api_gateway_restart():
         return {'ok': False, 'note': f'重启失败：{e}'}
     # check_gateway 里有阻塞的 urllib 探针（最多 3s）：丢线程，别卡事件循环
     up = await asyncio.to_thread(check_gateway)
+    if r.returncode != 0:
+        details = _scrub_secrets(clean_agent_output((r.stderr or r.stdout or '').strip()))[-500:]
+        return {'ok': False, 'gatewayUp': bool(up), 'note': f'网关重启失败（退出码 {r.returncode}） {details}'}
     tail = clean_agent_output(r.stdout or '')[-200:]
     return {'ok': bool(up), 'gatewayUp': bool(up),
             'note': tail or ('网关已重启' if up else '网关未就绪，请查看 /tmp/easel-gateway.log')}

@@ -68,9 +68,7 @@ def gateway_restart_timeout(windows, configured):
     """Allow the script's entire startup budget plus process stop and probing."""
     budget = TIMEOUT_GATEWAY_START
     if windows:
-        try:
-            seconds = int(configured or '')
-        except ValueError:
-            seconds = 0
+        value = (configured or '').lstrip('0')
+        seconds = int(value) if value.isascii() and value.isdigit() and len(value) <= 3 else 0
         budget = seconds if 15 <= seconds <= 600 else TIMEOUT_WINDOWS_GATEWAY_START
     return budget + TIMEOUT_GATEWAY_RESTART_OVERHEAD
