@@ -10,8 +10,15 @@ import { uploadFiles, adoptOversize } from '../lib/api';
 import type { UploadedFile, ThinkingLevel } from '../lib/api';
 import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
 
-export interface ChatDraft {
+export interface DraftOwner {
+  sessionId: string;
   persona: string;
+  personaEpoch: number;
+  serverEpoch: number;
+}
+
+export interface ChatDraft {
+  owner: DraftOwner;
   text: string;
   files: UploadedFile[];
   conclusion?: { text: string; sideRevision: number };

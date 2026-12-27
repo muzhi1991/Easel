@@ -44,6 +44,7 @@ export interface ChatSession {
   historyLoaded?: boolean;
   optimistic?: boolean;
   persona?: string;
+  personaEpoch?: number;
   created: number;
   sessionKey?: string;  // OpenClaw 的 session key，用于后端删除
   pendingTurnId?: string; // 进行中的可重连 job；浏览器重开后继续按 eventId 续流

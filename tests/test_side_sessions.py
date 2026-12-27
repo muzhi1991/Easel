@@ -273,3 +273,16 @@ def test_derive_invalidates_blank_parent_writes(store):
     with pytest.raises(Conflict, match='画像不能修改'):
         store.patch('shared_empty', 2, {'persona': None})
     assert store.get('shared_empty')['messages'] == []
+
+
+def test_persona_epoch_tracks_only_real_rebindings(store):
+    sid = 'shared_empty'
+    store.create(dict(id=sid, persona='Alice', title='A', created=1))
+    revision = 1
+    for changes, epoch in [({'title': 'renamed'}, 0), ({'persona': 'Bob'}, 1), ({'archived': True}, 1),
+                           ({'persona': 'Bob'}, 1), ({'persona': 'Alice'}, 2), ({'persona': None}, 3)]:
+        result = store.patch(sid, revision, changes)
+        revision = result['revision']
+        assert result.get('personaEpoch', 0) == epoch
+        assert next(s for s in store.list() if s['id'] == sid).get('personaEpoch', 0) == epoch
+    assert not store.transfer(sid, revision, 'Alice', copy=True).get('personaEpoch')

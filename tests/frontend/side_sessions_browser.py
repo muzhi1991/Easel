@@ -397,6 +397,7 @@ def check_account_and_history(browser, url, root):
         blank = 'shared_stale'
         db.create(dict(id=blank, title='Stale Alice', created=3, persona='Alice'))
         db.create(dict(id='shared_rebind', title='Rebind Alice', created=3, persona='Alice'))
+        db.create(dict(id='shared_aba', title='ABA Alice', created=3, persona='Alice'))
         db.create(dict(id='shared_patching', title='Patching Alice', created=3, persona='Alice'))
         db.create(dict(id='shared_ready', title='List ready', created=4, persona='Alice',
                        messages=[dict(role='assistant', content='loaded')]), importing=True)
@@ -452,18 +453,65 @@ def check_account_and_history(browser, url, root):
         expect(composer).to_have_value('')
         expect(page.locator('.attach-chip')).to_have_count(0)
         page.get_by_text('已清除原画像', exact=False).wait_for()
+        # Bob must be free to send even before Alice's upload returns.
+        expect(page.locator('.composer-attach-btn')).to_be_enabled()
         composer.fill('Bob only')
-        pending, data = held_uploads.pop()
-        pending.fulfill(json=data)
-        delay_uploads = False
-        page.get_by_text('未加入当前草稿', exact=False).wait_for()
-        expect(page.locator('.attach-chip')).to_have_count(0)
-        expect(composer).to_have_value('Bob only')
+        expect(page.get_by_title('发送', exact=True)).to_be_enabled()
         page.get_by_title('发送', exact=True).click()
         page.get_by_text('model result', exact=True).wait_for()
         assert calls[-1] == 'Bob' and model_inputs[-1][-1]['content'] == 'Bob only'
         saved = db.get('shared_rebind')['messages'][0]
         assert saved['content'] == 'Bob only' and not saved.get('attachments')
+        pending, data = held_uploads.pop()
+        pending.fulfill(json=data)
+        page.get_by_text('未加入当前草稿', exact=False).wait_for()
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        expect(composer).to_have_value('')
+        page.get_by_label('关闭画像提示').click()
+
+        # Same ID and name after two real rebindings, but a different draft owner.
+        page.evaluate("location.hash = '#/chat/shared_aba'")
+        expect(active).to_contain_text('ABA Alice')
+        with page.expect_request('**/api/upload'):
+            picker.set_input_files(dict(name='first.txt', mimeType='text/plain', buffer=b'first'))
+        for epoch, persona in enumerate(('Bob', 'Alice'), 1):
+            changed = other.evaluate("""async body => (await fetch('/api/conversations/shared_aba',
+                {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).json()""",
+                                     dict(revision=epoch, persona=persona))
+            assert changed['personaEpoch'] == epoch
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+            expect(page.locator('.persona-control .proto-label')).to_have_text(persona)
+            expect(page.locator('.composer-attach-btn')).to_be_enabled()
+        composer.fill('new Alice')
+        with page.expect_request('**/api/upload'):
+            picker.set_input_files(dict(name='second.txt', mimeType='text/plain', buffer=b'second'))
+        assert len(held_uploads) == 2
+        # An unrelated metadata revision must preserve Alice's new draft and upload.
+        db.patch('shared_aba', 3, {'title': 'Renamed Alice'})
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(active).to_contain_text('Renamed Alice')
+        pending, data = held_uploads.pop(0)
+        pending.fulfill(json=data)
+        page.get_by_text('未加入当前草稿', exact=False).wait_for()
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        expect(page.get_by_title('发送', exact=True)).to_be_disabled()
+        expect(composer).to_have_value('new Alice')
+        pending, data = held_uploads.pop()
+        pending.fulfill(json=data)
+        delay_uploads = False
+        expect(page.locator('.attach-chip')).to_have_count(1)
+        expect(page.locator('.attach-chip')).to_contain_text('second.txt')
+        expect(page.get_by_title('发送', exact=True)).to_be_enabled()
+        page.get_by_label('关闭画像提示').click()
+
+        # Neither intermediate version is polled. Only the server epoch reveals the change.
+        db.patch('shared_aba', 4, {'persona': 'Bob'})
+        db.patch('shared_aba', 5, {'persona': 'Alice', 'title': 'Alice again'})
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(active).to_contain_text('Alice again')
+        expect(composer).to_have_value('')
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        page.get_by_text('已清除原画像', exact=False).wait_for()
         page.get_by_label('关闭画像提示').click()
         other.close()
 

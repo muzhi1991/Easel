@@ -7,7 +7,7 @@ import { deriveSharedSession, enqueueSharedInjection, removeSharedInjection } fr
 import Sidebar from './components/Sidebar';
 import ResponsiveShell from './components/ResponsiveShell';
 import type { Page } from './components/Sidebar';
-import ChatPage, { type ChatDraft } from './components/ChatPage';
+import ChatPage, { type ChatDraft, type DraftOwner } from './components/ChatPage';
 import SkillPage from './components/SkillPage';
 import OutputsPage from './components/OutputsPage';
 import AccountsPage from './components/AccountsPage';
@@ -209,23 +209,36 @@ export default function App() {
 
   // Drafts live for this tab only. Late uploads and send completions update
   // the originating conversation even when its drawer has been unmounted.
+  // Keep the same owner through metadata edits. The server epoch also catches
+  // rebindings that happened entirely between two polls.
+  const liveOwners = useRef(new Map<string, DraftOwner>());
+  const owners = useMemo(() => new Map(sessions.map(session => {
+    const sessionId = session.id;
+    const previous = liveOwners.current.get(sessionId);
+    const persona = session.persona || '';
+    const serverEpoch = session.personaEpoch ?? 0;
+    if (previous && previous.persona === persona && previous.serverEpoch === serverEpoch) {
+      return [sessionId, previous] as const;
+    }
+    const personaEpoch = previous ? Math.max(previous.personaEpoch + 1, serverEpoch) : serverEpoch;
+    return [sessionId, { sessionId, persona, personaEpoch, serverEpoch }] as const;
+  })), [sessions]);
+  useLayoutEffect(() => { liveOwners.current = owners; }, [owners]);
+
   const [drafts, setDrafts] = useState<Record<string, ChatDraft>>({});
   const draftFor = (session: ChatSession) =>
-    drafts[session.id]?.persona === (session.persona || '') ? drafts[session.id] : undefined;
+    drafts[session.id]?.owner === owners.get(session.id) ? drafts[session.id] : undefined;
   const updateDraft = (origin: ChatSession, update: (old: ChatDraft) => ChatDraft) => {
-    // The closure belongs to the render that started the upload, even after
-    // the conversation has been rebound in another window.
     const { id } = origin;
-    const persona = origin.persona || '';
-    const current = sessionsRef.current.find(s => s.id === id);
-    if (!current) return;
-    if ((current.persona || '') !== persona) {
+    const owner = owners.get(id);
+    if (!owner || !liveOwners.current.has(id)) return;
+    if (liveOwners.current.get(id) !== owner) {
       setPersonaError('会话画像已变更，原附件或文字未加入当前草稿。');
       return;
     }
     setDrafts(prev => {
       const next = { ...prev };
-      const draft = update(prev[id]?.persona === persona ? prev[id] : { persona, text: '', files: [] });
+      const draft = update(prev[id]?.owner === owner ? prev[id] : { owner, text: '', files: [] });
       if (draft.text || draft.files.length || draft.conclusion || draft.bringing) next[id] = draft;
       else delete next[id];
       return next;
@@ -233,9 +246,8 @@ export default function App() {
   };
   // Hide mismatched drafts at render time, then discard them along with
   // deleted or moved sessions. Never clear edits made under the new binding.
-  const owners = useMemo(() => new Map(sessions.map(s => [s.id, s.persona || ''])), [sessions]);
   useEffect(() => {
-    const stale = Object.entries(drafts).filter(([id, draft]) => owners.get(id) !== draft.persona);
+    const stale = Object.entries(drafts).filter(([id, draft]) => owners.get(id) !== draft.owner);
     if (!stale.length) return;
     if (stale.some(([id]) => owners.has(id))) setPersonaError('会话画像已变更，已清除原画像的未发送草稿和附件。');
     setDrafts(prev => {
@@ -245,12 +257,17 @@ export default function App() {
     });
   }, [owners, drafts]);
   const [personaPatchingSessions, setPersonaPatchingSessions] = useState(new Set<string>());
-  const [uploadingSessions, setUploadingSessions] = useState<Record<string, number>>({});
-  const changeUploads = (id: string, delta: 1 | -1) => setUploadingSessions(prev => {
-    const next = { ...prev, [id]: (prev[id] || 0) + delta };
-    if (!next[id]) delete next[id];
+  const [uploads, setUploads] = useState(new Map<DraftOwner, number>());
+  const changeUploads = (owner: DraftOwner, delta: 1 | -1) => setUploads(prev => {
+    const next = new Map(prev);
+    const count = (prev.get(owner) ?? 0) + delta;
+    if (count > 0) next.set(owner, count);
+    else next.delete(owner);
     return next;
   });
+  const uploadingSessions = useMemo(() => Object.fromEntries([...uploads]
+    .filter(([owner]) => owners.get(owner.sessionId) === owner)
+    .map(([owner, count]) => [owner.sessionId, count])), [uploads, owners]);
   const draftSessionIds = new Set([...Object.keys(drafts), ...Object.keys(uploadingSessions)]);
   const panelVersion = useRef(0);
   const selectSide = (id: string | null) => { panelVersion.current++; setPanelSideId(id); };
@@ -1202,9 +1219,9 @@ export default function App() {
   const renderChat = (session: ChatSession, inPanel = false) => (
     <ChatPage
       apiDirect={apiDirect}
-      key={session.id + ':' + (session.persona || '')}
+      key={session.id + ':' + owners.get(session.id)!.personaEpoch}
       session={session}
-      uploading={!!uploadingSessions[session.id]} onUploadChange={delta => changeUploads(session.id, delta)}
+      uploading={!!uploadingSessions[session.id]} onUploadChange={delta => changeUploads(owners.get(session.id)!, delta)}
       draft={draftFor(session)} updateDraft={update => updateDraft(session, update)}
       personaPatching={personaPatchingSessions.has(session.id)}
       sideCount={sides.length}

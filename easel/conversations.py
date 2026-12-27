@@ -257,12 +257,15 @@ class Conversations:
         with self.transaction() as db:
             data = self._get(db, identifier)
             self._check(data, revision)
-            if 'persona' in changes and changes['persona'] != data.get('persona') and (
+            rebound = 'persona' in changes and (changes['persona'] or '') != (data.get('persona') or '')
+            if rebound and (
                     data['messages'] or data.get('parentSessionId') or data.get('pendingInjections') or
                     db.execute("SELECT 1 FROM conversations WHERE json_extract(summary, '$.parentSessionId')=?",
                                (identifier,)).fetchone()):
                 raise Conflict('已有对话的画像不能修改，请新建对话')
-            if 'persona' in changes:
+            if rebound:
+                # A browser can miss both changes in an Alice -> Bob -> Alice round trip.
+                data['personaEpoch'] = data.get('personaEpoch', 0) + 1
                 db.execute('UPDATE hermes_sessions SET persona=? WHERE conversation=?',
                            (changes['persona'] or '', identifier))
             data.update(changes)
@@ -281,7 +284,7 @@ class Conversations:
                     'persona': persona or None, 'revision': 1, 'created': int(time.time() * 1000),
                     'archived': False, 'contextPending': True, 'transferCount': len(source['messages'])}
             data['agentSessionId'] = data['id'].removeprefix('shared_')
-            for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'parentSessionId', 'derivedAt',
+            for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', 'parentSessionId', 'derivedAt',
                           'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount'):
                 data.pop(field, None)
             for message in data['messages']:
