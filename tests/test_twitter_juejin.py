@@ -387,12 +387,13 @@ def test_settle_login_exits_early_when_logged_out_wall_visible():
         def wait_for_timeout(self, ms):
             waits.append(ms)
 
-    web_publisher._settle_login(_Page(), web_publisher.PLATFORMS["twitter-x"], max_ms=5000)
-    assert len(waits) == 1, "连续确认登出墙可见后应立即提前退出，而不是等待满 settle 时间"
+    web_publisher._settle_login(_Page(), web_publisher.PLATFORMS["twitter-x"], max_ms=20000)
+    assert len(waits) == 4, "连续多轮确认登出墙可见且无登录锚点后应提前退出，而不是等待满 20s"
 
 
-def test_settle_login_survives_transient_login_button_before_account_anchor():
-    """SPA 首帧短暂闪现登录按钮、下一轮出现账号锚点时，不能被提前误判为确定登出。"""
+@pytest.mark.parametrize("recover_after_waits", [1, 2])
+def test_settle_login_survives_transient_login_button_before_account_anchor(recover_after_waits):
+    """SPA 首帧或 800ms 慢恢复期间短暂显示登录按钮后出现账号锚点，不能被提前误判为确定登出。"""
     state = {"waits": 0}
 
     class _VisibleEl:
@@ -403,9 +404,36 @@ def test_settle_login_survives_transient_login_button_before_account_anchor():
         url = "https://x.com/home"
 
         def query_selector(self, sel):
-            if state["waits"] == 0 and "loginButton" in sel:
+            if state["waits"] < recover_after_waits and "loginButton" in sel:
                 return _VisibleEl()
-            if state["waits"] >= 1 and "SideNav_AccountSwitcher_Button" in sel:
+            if state["waits"] >= recover_after_waits and "SideNav_AccountSwitcher_Button" in sel:
+                return _VisibleEl()
+            return None
+
+        def wait_for_timeout(self, _ms):
+            state["waits"] += 1
+
+    page = _Page()
+    web_publisher._settle_login(page, web_publisher.PLATFORMS["twitter-x"], max_ms=5000)
+    assert state["waits"] == recover_after_waits
+    assert web_publisher._is_logged_in(page, web_publisher.PLATFORMS["twitter-x"]) is True
+
+
+def test_settle_login_waits_past_conflicting_in_and_out_signals():
+    """账号锚点与登录按钮同帧并存时继续等待收敛，不能提前退出交由 _is_logged_in 误判登出。"""
+    state = {"waits": 0}
+
+    class _VisibleEl:
+        def is_visible(self):
+            return True
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def query_selector(self, sel):
+            if "SideNav_AccountSwitcher_Button" in sel:
+                return _VisibleEl()
+            if state["waits"] == 0 and "loginButton" in sel:
                 return _VisibleEl()
             return None
 
@@ -416,6 +444,47 @@ def test_settle_login_survives_transient_login_button_before_account_anchor():
     web_publisher._settle_login(page, web_publisher.PLATFORMS["twitter-x"], max_ms=5000)
     assert state["waits"] == 1
     assert web_publisher._is_logged_in(page, web_publisher.PLATFORMS["twitter-x"]) is True
+
+
+def test_x_whoami_returns_error_when_conflicting_signals_never_settle(tmp_path, monkeypatch, capsys):
+    import json
+
+    class _VisibleEl:
+        def is_visible(self):
+            return True
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def query_selector(self, sel):
+            if "loginButton" in sel or "SideNav_AccountSwitcher_Button" in sel:
+                return _VisibleEl()
+            return None
+
+        def query_selector_all(self, sel):
+            if "loginButton" in sel or "SideNav_AccountSwitcher_Button" in sel:
+                return [_VisibleEl()]
+            return []
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+    class _Browser:
+        pages = [_Page()]
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", _make_fake_playwright([_Browser()]))
+    monkeypatch.setattr(web_publisher, "_profile_dir", lambda *a, **k: tmp_path / "TwitterXProfile")
+    monkeypatch.setattr(web_publisher, "_authenticated_account", lambda *a, **k: None)
+    monkeypatch.setattr(web_publisher, "_navigate_login", lambda *a, **k: None)
+    monkeypatch.setattr(web_publisher, "_settle_login", lambda *a, **k: None)
+
+    assert web_publisher.cmd_whoami(SimpleNamespace(platform="twitter-x", profile_base=None)) == 0
+    payload = json.loads(capsys.readouterr().out.strip())
+    assert payload["loggedIn"] is False
+    assert payload.get("error"), "正负信号并存未收敛时必须返回 error，避免误删有效登录标记"
 
 
 def test_window_login_detects_fresh_auth_cookies_via_probe(tmp_path, monkeypatch):
@@ -729,6 +798,7 @@ def test_window_login_nick_read_error_does_not_mark_expired(tmp_path, monkeypatc
     import json
 
     status_file = tmp_path / "twitter-x.json"
+    nick_reads = {"n": 0}
 
     class _VisibleAnchor:
         def is_visible(self):
@@ -738,7 +808,7 @@ def test_window_login_nick_read_error_does_not_mark_expired(tmp_path, monkeypatc
         url = "https://x.com/home"
 
         def __init__(self):
-            self.checks = 0
+            self.anchor_checks = 0
 
         def is_closed(self):
             return False
@@ -750,13 +820,14 @@ def test_window_login_nick_read_error_does_not_mark_expired(tmp_path, monkeypatc
             pass
 
         def query_selector(self, sel):
-            self.checks += 1
-            # 跳过启动初检，进入窗口轮询后再命中已登录锚点
-            if self.checks >= 2 and "SideNav_AccountSwitcher_Button" in sel:
-                return _VisibleAnchor()
+            if "SideNav_AccountSwitcher_Button" in sel:
+                self.anchor_checks += 1
+                # 首次在启动初检返回 None，确保真正进入窗口轮询分支命中 _safe_visible_nick
+                return _VisibleAnchor() if self.anchor_checks >= 2 else None
             return None
 
         def query_selector_all(self, sel):
+            nick_reads["n"] += 1
             raise RuntimeError("Execution context was destroyed")
 
     class _Browser:
@@ -780,6 +851,7 @@ def test_window_login_nick_read_error_does_not_mark_expired(tmp_path, monkeypatc
         timeout=3, headed=True,
     )
     assert web_publisher.cmd_login_qr(args) == 0
+    assert nick_reads["n"] >= 1, "必须实际进入窗口轮询分支并触发昵称读取异常"
     data = json.loads(status_file.read_text(encoding="utf-8"))
     assert data["state"] == "success"
 

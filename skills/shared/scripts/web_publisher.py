@@ -1524,11 +1524,13 @@ def _settle_login(page, cfg: dict, max_ms: int = 7000) -> None:
             u = ""
         if any(m in u for m in _LOGIN_MARKERS):
             return  # 已跳到登录/验证页 → 明确未登录
+        in_visible = False
         for s in checks:
             try:
                 el = page.query_selector(s)
                 if el and el.is_visible():
-                    return  # 命中可见的登录后元素 → 明确已登录（优先于瞬时登录按钮）
+                    in_visible = True
+                    break
             except Exception:
                 pass
         out_visible = False
@@ -1540,12 +1542,14 @@ def _settle_login(page, cfg: dict, max_ms: int = 7000) -> None:
                     break
             except Exception:
                 pass
-        if out_visible:
+        if in_visible and not out_visible:
+            return  # 仅命中可见的登录后元素 → 明确已登录
+        if out_visible and not in_visible:
             out_hits += 1
-            if out_hits >= 2:
-                return  # 连续两轮命中可见登出墙/登录按钮 → 排除 SPA 首帧闪现后再提前退出
+            if out_hits >= 5:
+                return  # 连续多轮(~1.6s)仅见登出墙且无登录锚点 → 排除 SPA 慢恢复后再提前退出
         else:
-            out_hits = 0
+            out_hits = 0  # 双无信号或正负信号并存冲突 → 重置计数继续等待收敛
         page.wait_for_timeout(400)
 
 
@@ -2150,7 +2154,13 @@ def cmd_whoami(a) -> int:
                         for selector in out_sel.split(",") if selector.strip()
                         for element in page.query_selector_all(selector.strip())
                     )
-                    if not login_url and not login_visible:
+                    in_sel = cfg.get("login_check") or ""
+                    account_visible = any(
+                        element.is_visible()
+                        for selector in in_sel.split(",") if selector.strip()
+                        for element in page.query_selector_all(selector.strip())
+                    )
+                    if (not login_url and not login_visible) or (login_visible and account_visible):
                         if cfg.get("profile") == "ChannelsProfile":
                             result["error"] = "视频号账号页面或身份接口尚未就绪，请稍后重试校验"
                         else:
