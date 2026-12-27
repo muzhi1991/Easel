@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 import uuid
 
 from easel.run_store import RunRecord, RunStore
+
+
+def valid_turn_id(value: object) -> bool:
+    """New turn IDs must be unambiguous filenames on Windows too."""
+    return (isinstance(value, str) and re.fullmatch(r'[a-z0-9_-]{1,160}', value) is not None
+            and not re.fullmatch(r'con|prn|aux|nul|com[1-9]|lpt[1-9]', value))
 
 
 async def durable_call(operation):

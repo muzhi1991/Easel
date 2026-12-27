@@ -69,7 +69,7 @@ from easel import account_scope, hermes_history, web_push
 from easel.conversations import Conversations, Conflict as ConversationConflict, Missing as ConversationMissing
 from easel.conversation_naming import RULES as NAMING_RULES, clean_title, suggestion_prompt, parse_suggestion
 
-from easel.chat_runs import DirectChatRun, durable_call
+from easel.chat_runs import DirectChatRun, durable_call, valid_turn_id
 from easel.run_store import RunConflict, RunStore, UnsupportedSchema
 from easel import harnesses
 from easel.overseas_trends import create_router as create_overseas_trends_router
@@ -4174,35 +4174,24 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
         _RUNNING_CHAT[sk] = proc
         emit("activity", "🧠 正在通过 API 思考…")
 
-        direct_options = {}
+        direct_options = dict(legacy_attachments=lambda row: _legacy_direct_attachments(req, row))
         if req.conversationId:
             shared = _conversations().get(req.conversationId)
             direct_options.update(shared_messages=shared['messages'], shared_turn=turn_id,
                                   retry_messages=retry_messages,
                                   seed=hermes_history.seed_background(shared.get('seedSnapshot')),
-                                  background=_shared_background(shared, 'api'),
-                                  legacy_attachments=lambda row: _legacy_direct_attachments(req, row))
+                                  background=_shared_background(shared, 'api'))
         else:
-            # A failed shared request cannot persist a quarantine marker. Check
-            # inline shared attachments here too, even on the old client path.
-            transcript = None
+            # Load only when the old client has inline attachments to check.
+            # A failed shared request cannot persist a quarantine marker.
+            def load_shared_history():
+                try:
+                    shared = _conversations().get('shared_' + sk)
+                except ConversationMissing:
+                    return [], ''
+                return shared['messages'], hermes_history.seed_background(shared.get('seedSnapshot'))
 
-            def verify_attachment(user):
-                nonlocal transcript
-                if transcript is None:
-                    try:
-                        transcript = _conversations().get('shared_' + sk)['messages']
-                    except ConversationMissing:
-                        transcript = []
-                index = user['_sharedIndex']
-                if index >= len(transcript):
-                    return False
-                row = transcript[index]
-                return (row['role'] == 'user' and row.get('timestamp') == user['_sharedTime']
-                        and bool(row.get('attachments'))
-                        and _legacy_direct_attachments(req, row) == user['content'][1:])
-
-            direct_options['verify_attachment'] = verify_attachment
+            direct_options['load_shared_history'] = load_shared_history
         naming_token = next((token for token, binding in _NAMING_TURNS.items()
                              if binding['id'] == req.conversationId and binding['turn'] == req.turnId), None)
         if naming_token:
@@ -4526,10 +4515,8 @@ def _shared_background(shared, runtime):
 async def _reserve_chat_run(req: ChatRequest, runtime: str):
     # Reserve before truncating the event log or starting the model. A
     # repeated turn ID is a conflict, not permission to execute it again.
-    turn_id = req.turnId or uuid.uuid4().hex
-    # New IDs must also be unambiguous on case-insensitive Windows paths.
-    if (not re.fullmatch(r"[a-z0-9_-]{1,160}", turn_id)
-            or re.fullmatch(r"con|prn|aux|nul|com[1-9]|lpt[1-9]", turn_id)):
+    turn_id = req.turnId if req.turnId is not None else uuid.uuid4().hex
+    if not valid_turn_id(turn_id):
         raise HTTPException(422, "任务标识格式无效")
     if _job_event_file(turn_id).exists():
         raise HTTPException(409, "此任务已有事件记录，请恢复事件流或使用新的任务标识")
@@ -4571,7 +4558,7 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
         shared = _conversation_call("get", req.conversationId)
         if req.sessionId != shared["agentSessionId"] or not req.turnId or not req.revision:
             raise HTTPException(400, "共享会话请求缺少有效的轮次或版本")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", req.turnId):
+        if not valid_turn_id(req.turnId):
             raise HTTPException(400, "无效的轮次标识")
         req = req.model_copy(update={"persona": shared.get("persona"), "thinking": shared.get("thinking")})
     account_scope.current_persona.set(req.persona or '')

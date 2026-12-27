@@ -918,6 +918,7 @@ def test_partial_tags_cannot_claim_legacy_match(sandbox, monkeypatch, fields):
 
 @pytest.mark.parametrize('position, marker', [
     (0, {'_sharedTurn': ''}), (0, {'_sharedTurn': 'bad id'}), (0, {'_sharedTurn': 4}),
+    (0, {'_sharedTurn': 'ABC'}), (0, {'_sharedTurn': 'con'}), (0, {'_sharedTurn': 'lpt1'}),
     (1, {'_sharedIndex': 0}), (1, {'_sharedTime': 123}), (1, {'_sharedTurn': 'old'}),
     (1, {'_sharedTurn': ''}), (1, {'_sharedTurn': 'bad/id'}), (1, {'_sharedUnverified': True}),
 ])
@@ -930,3 +931,72 @@ def test_corrupt_pair_markers_never_fall_back_to_legacy(position, marker):
     retained, persisted = direct_api._shared_history(pair, messages, '', None, None)
     assert retained == [] and persisted == pair
     assert list(direct_api._legacy_history(pair, None)) == []
+
+
+@pytest.mark.parametrize('failed', [False, True], ids=['shared-success', 'shared-http-500'])
+def test_800b253_unmarked_attachment_cannot_leak_to_same_id_legacy_client(sandbox, monkeypatch, failed):
+    db = web._conversations()
+    upload = sandbox.post('/api/upload', data={'sessionId': 'upgrade'},
+                          files={'files': ('report.txt', b'private bytes', 'text/plain')})
+    assert upload.status_code == 200
+    ref, = upload.json()['files']
+    file = web.OUTPUTS_DIR / ref['path']
+    db.create(dict(id='shared_upgrade', title='old', created=1, messages=[
+        dict(role='user', content='', attachments=[ref], timestamp=123),
+        dict(role='assistant', content='private answer')]), importing=True)
+    # 800b253 wrote only role/content pairs, including inline file bytes and
+    # the default attachment-only prompt, with no SQLite index or timestamp.
+    pair = [dict(role='user', content=[dict(type='text', text='请分析这些附件'),
+                                       dict(type='text', text='附件 report.txt：\nprivate bytes')]),
+            dict(role='assistant', content='private answer')]
+    independent = [dict(role='user', content=[dict(type='text', text='local question'),
+                                              dict(type='text', text='附件 local.txt：\nlocal bytes')]),
+                   dict(role='assistant', content='local answer')]
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'upgrade')
+    disk.parent.mkdir(parents=True, exist_ok=True)
+    disk.write_text(json.dumps(pair + independent, ensure_ascii=False), encoding='utf-8')
+    original = disk.read_bytes()
+    missing = file.rename(file.with_suffix('.missing'))
+    calls = []
+
+    def respond(request):
+        calls.append(json.loads(request.content)['messages'][1:])
+        if failed and len(calls) == 1:
+            return httpx.Response(500)
+        return httpx.Response(200, text=sse(chunk('ok', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+
+    def send(turn, shared=True, status=200):
+        args = dict(conversationId='shared_upgrade', revision=db.get('shared_upgrade')['revision']) if shared else {}
+        result = sandbox.post('/api/chat', json=dict(sessionId='upgrade', message=turn, turnId=turn, **args))
+        assert result.status_code == status, result.text
+        return json.loads(disk.read_text(encoding='utf-8'))
+
+    saved = send('offline', status=502 if failed else 200)
+    assert calls[-1] == [dict(role='user', content='offline')]
+    if failed:
+        assert disk.read_bytes() == original
+    else:
+        assert saved[0]['_sharedUnverified'] is True
+    saved = send('local', shared=False)
+    assert calls[-1][:2] == independent and saved[2:4] == independent
+    assert 'private bytes' not in str(calls[-1]) and 'private answer' not in str(calls[-1])
+    assert saved[0]['content'] == pair[0]['content'] and saved[1] == pair[1]
+    missing.rename(file)
+    restored = send('restored')
+    assert calls[-1][:2] == pair and 'local bytes' not in str(calls[-1])
+    assert restored[0]['_sharedIndex'] == 0 and '_sharedUnverified' not in restored[0]
+    send('local-again', shared=False)
+    assert calls[-1][:4] == pair + independent
+
+
+@pytest.mark.parametrize('turn', ['ABC', 'con', 'lpt1'])
+def test_reserved_and_uppercase_turns_rejected_for_both_clients(sandbox, turn):
+    db = web._conversations()
+    db.create(dict(id='shared_invalid', title='test', created=1))
+    for extra in [{}, dict(conversationId='shared_invalid', revision=1)]:
+        result = sandbox.post('/api/chat', json=dict(sessionId='invalid', message='test', turnId=turn, **extra))
+        assert result.status_code in (400, 422)
+        assert '标识' in result.json()['detail']
+    assert db.get('shared_invalid')['revision'] == 1
