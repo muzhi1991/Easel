@@ -11,6 +11,7 @@ from easel.instance import data_root
 from urllib.parse import urlsplit
 
 import httpx
+from easel.chat_runs import valid_turn_id
 from easel.conversation_naming import TOOL as NAMING_TOOL
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -81,17 +82,68 @@ async def _sse_payloads(response: httpx.Response):
         yield "\n".join(data_lines)
 
 
+def _client_content(content):
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list) or not content:
+        raise ValueError
+    parts = []
+    for part in content:
+        match part:
+            case {'type': 'text', 'text': str(text)}:
+                parts.append({'type': 'text', 'text': text})
+            case {'type': 'image_url', 'image_url': {'url': str(url)}}:
+                parts.append({'type': 'image_url', 'image_url': {'url': url}})
+            case _:
+                raise ValueError
+    return parts
+
+
+def _client_messages(rows):
+    """Validate the entire file before dispatch. Quarantine applies to both halves."""
+    if not isinstance(rows, list) or len(rows) % 2:
+        raise ValueError
+    messages = []
+    for i in range(0, len(rows), 2):
+        user, answer = rows[i:i + 2]
+        if (not isinstance(user, dict) or user.get('role') != 'user'
+                or not isinstance(user.get('content'), (str, list))
+                or not isinstance(answer, dict) or answer.get('role') != 'assistant'
+                or not isinstance(answer.get('content'), str)):
+            raise ValueError
+        # Old releases put provenance only on users. Never forward a partial
+        # marker or an isolated answer, and never rewrite the original rows.
+        tags = {key for key in user if key.startswith('_shared')}
+        if any(key.startswith('_shared') for key in answer):
+            continue
+        if tags and (tags - {'_sharedIndex', '_sharedTime', '_sharedTurn'}
+                     or type(user.get('_sharedIndex')) is not int or user['_sharedIndex'] < 0
+                     or '_sharedTime' not in user
+                     or (user['_sharedTime'] is not None and
+                         (type(user['_sharedTime']) is not int or user['_sharedTime'] < 0))
+                     or ('_sharedTurn' in tags and not valid_turn_id(user['_sharedTurn']))):
+            continue
+        messages.append({'role': 'user', 'content': _client_content(user['content'])})
+        messages.append({'role': 'assistant', 'content': answer['content']})
+    return messages
+
+
 async def stream_chat(settings: dict[str, str], content: str | list, *,
                       system: str = SYSTEM_PROMPT, history_file: Path | None = None,
+                      messages_prefix: list[dict] | None = None,
                       timeout: float = 300, naming=None, thinking: str | None = None):
     """Yield (token/thinking/finish, text); persist only complete exchanges."""
     base, model, key = api_config(settings)
+    persisted = []
     history = []
-    if history_file is not None and history_file.is_file():
+    if messages_prefix is not None:
+        # Even an empty prefix is authoritative. Never touch a same-ID client file.
+        history = messages_prefix
+        history_file = None
+    elif history_file is not None and history_file.is_file():
         try:
-            history = json.loads(history_file.read_text(encoding="utf-8"))
-            if not isinstance(history, list):
-                raise ValueError
+            persisted = json.loads(history_file.read_text(encoding="utf-8"))
+            history = _client_messages(persisted)
         except (OSError, ValueError):
             raise DirectAPIError("直连会话历史损坏，请新建会话") from None
     user = {"role": "user", "content": content}
@@ -176,7 +228,7 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     if history_file is not None:
         history_file.parent.mkdir(parents=True, exist_ok=True)
         temporary = history_file.with_suffix(".tmp")
-        temporary.write_text(json.dumps([*history, user, {"role": "assistant", "content": "".join(text)}],
+        temporary.write_text(json.dumps([*persisted, user, {"role": "assistant", "content": "".join(text)}],
                                         ensure_ascii=False), encoding="utf-8")
         temporary.replace(history_file)
     yield "finish", "stop"

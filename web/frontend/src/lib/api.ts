@@ -29,6 +29,7 @@ export async function currentPushSubscription() {
 // Shared UI IDs are namespaced; imports retain the original Agent / inbox identity.
 export const agentSessionId = (id: string): string => id.startsWith('shared_') ? id.slice(7) : id;
 export interface SharedTurn {
+  consumeInjectionIds?: string[];
   conversationId: string; revision: number; displayMessage: string;
   conversationTitle: string; truncateAt?: number;
 }
@@ -794,11 +795,11 @@ export function submitLoginSms(platform: string, code: string, persona = ''): Pr
 }
 
 /** 用户显式停止：终止后端正在跑的对话 agent，释放会话锁，令下一句能立刻发。 */
-export function stopChat(sessionId: string): Promise<{ stopped: boolean }> {
+export function stopChat(sessionId: string, turnId?: string): Promise<{ stopped: boolean }> {
   return request('/api/chat/stop', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId: agentSessionId(sessionId) }),
+    body: JSON.stringify({ sessionId: agentSessionId(sessionId), turnId }),
   });
 }
 
@@ -823,6 +824,7 @@ export function streamChat(
   onSubmitted?: (replay: boolean) => void,
   onQuestionClosed?: (q: ChatQuestionClosed) => void,
   pushForTurn?: () => Promise<PushSubscriptionJSON | undefined>,
+  onCancelled?: () => void,
 ): AbortController {
   const controller = new AbortController();
   let lastEventId = 0;
@@ -834,7 +836,7 @@ export function streamChat(
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (turnId && submitted && !controller.signal.aborted) connection?.abort();
   };
-  const abortConnection = () => connection?.abort();
+  const abortConnection = () => { connection?.abort(); onCancelled?.(); };
   controller.signal.addEventListener('abort', abortConnection);
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', wake);
   if (typeof window !== 'undefined') {

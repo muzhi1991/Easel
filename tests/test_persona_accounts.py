@@ -131,21 +131,30 @@ def test_transfer_continuation_seeds_history_and_uses_saved_persona(monkeypatch)
     original = store.create({'id': 'shared_old', 'title': '草稿', 'created': 1, 'messages': [
         {'role': 'user', 'content': '历史主题'}, {'role': 'assistant', 'content': '历史正文'}]}, importing=True)
     copied = store.transfer(original['id'], 1, '养生', copy=True)
-    monkeypatch.setattr(web, '_chat_backend', lambda _: 'api')
-    monkeypatch.setattr(web, '_harness_settings', lambda: {})
-    monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
+    import httpx
+    monkeypatch.setenv('EASEL_AGENT_RUNTIME', 'api')
+    monkeypatch.setenv('EASEL_DIRECT_API_BASE_URL', 'http://localhost:50288/v1')
+    monkeypatch.setenv('EASEL_DIRECT_API_MODEL', 'example')
+    monkeypatch.setenv('EASEL_DIRECT_API_KEY', 'example')
+    monkeypatch.setattr(web, 'load_profile_text', lambda name: f'当前画像内容 {name}')
     seen = []
-    async def run(req, sk, content, system, emit, *, run):
-        seen.append((req.persona, system, account_scope.persona()))
-        emit('token', '续写')
-    monkeypatch.setattr(web, '_run_direct_chat', run)
-    async def scenario():
-        await web.api_chat_stream(web.ChatRequest(conversationId=copied['id'],
-            sessionId=copied['agentSessionId'], revision=1, turnId='copied-turn', message='继续', persona='科技'))
-        await asyncio.gather(*list(web._BG_TASKS))
-    asyncio.run(scenario())
-    assert seen[0][0] == seen[0][2] == '养生'
-    assert '历史正文' in seen[0][1]
+    client = httpx.AsyncClient
+
+    def model(request):
+        seen.append((account_scope.persona(), json.loads(request.content)['messages']))
+        chunk = dict(choices=[dict(delta=dict(content='续写'), finish_reason='stop')])
+        return httpx.Response(200, text='data: ' + json.dumps(chunk) + '\n\ndata: [DONE]\n\n')
+
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: client(transport=httpx.MockTransport(model), **kwargs))
+    origin = 'http://localhost:7860'
+    api = TestClient(web.app, base_url=origin, headers={'Origin': origin})
+    response = api.post('/api/chat/stream', json=dict(conversationId=copied['id'],
+        sessionId=copied['agentSessionId'], revision=1, turnId='copied-turn', message='继续', persona='科技'))
+    assert response.status_code == 200 and 'event: error' not in response.text, response.text
+    (scope, (system, background, question)), = seen
+    assert scope == '养生' and '当前画像内容 养生' in system['content']
+    assert '历史正文' not in system['content'] and '历史正文' in background['content']
+    assert background['role'] == 'user' and question['content'] == '继续'
     assert store.get(original['id'])['messages'] == original['messages']
 
 

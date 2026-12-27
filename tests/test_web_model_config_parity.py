@@ -273,3 +273,20 @@ def test_bare_model_name_also_matches_primary(tmp_path, monkeypatch, oc_cfg):
 
     rows = {r["slot"]: r for r in app._model_channels()["channels"]["chat"]["rows"]}
     assert rows["anthropic"]["role"] == "主"
+
+
+def test_failed_restart_cannot_report_old_healthy_gateway_as_success(tmp_path, monkeypatch):
+    import asyncio
+    import os
+    scripts = tmp_path / 'scripts'
+    scripts.mkdir()
+    if os.name == 'nt':
+        (scripts / 'gateway.ps1').write_text("Write-Error 'listener mismatch'; exit 1\n")
+    else:
+        (scripts / 'gateway.sh').write_text('echo "listener mismatch" >&2; exit 1\n')
+    monkeypatch.setattr(app, 'PROJECT_ROOT', tmp_path)
+    monkeypatch.setattr(app, '_direct_api_enabled', lambda: False)
+    monkeypatch.setattr(app, 'check_gateway', lambda: True)
+    result = asyncio.run(app.api_gateway_restart())
+    assert not result['ok'] and result['gatewayUp']
+    assert 'listener mismatch' in result['note'] and '失败' in result['note']

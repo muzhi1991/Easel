@@ -213,3 +213,37 @@ def test_duplicate_job_does_not_lock_an_unstarted_shared_conversation(api, monke
                      'revision': 1, 'turnId': 'duplicate', 'message': 'hello'})
     assert reply.status_code == 409
     assert api.get('/api/conversations/shared_old').json() == before
+
+
+@pytest.mark.parametrize('copy', [True, False])
+def test_retry_discards_truncated_attachments_before_transfer(store, copy):
+    def exchange(name):
+        ref = dict(id=name, name=name, path=f'_inbox/{name}')
+        return [dict(role='user', content='', attachments=[ref]), dict(role='assistant', content=name)]
+
+    prefix, removed = exchange('keep'), exchange('removed')
+    removed[0]['agentContent'] = 'old prompt'
+    sid = 'shared_old'
+    original = store.create(conversation(messages=prefix + removed), importing=True)
+    replacement = dict(role='user', content='edited')
+    with pytest.raises(Conflict):
+        store.begin(sid, 0, 'stale', replacement, '', truncate_at=2)
+    assert store.get(sid) == original
+    store.begin(sid, 1, 'retry', replacement, '', truncate_at=2)
+    # A separate connection sees only the committed prefix and replacement.
+    data = Conversations(store.path).get(sid)
+    assert data['messages'][:2] == prefix and len(data['messages']) == 3
+    assert data['messages'][-1]['content'] == 'edited'
+    for view in [data, store.list()[0], store.page(sid)]:
+        assert 'removed' not in str(view) and 'old prompt' not in str(view)
+        assert 'truncatedAttachments' not in view and 'truncatedAttachmentsOverflow' not in view
+    done = store.finish(sid, 'retry', dict(role='assistant', content='new answer'))
+    target = store.transfer(sid, done['revision'], 'target', copy=copy)
+    assert store.get(target['id'])['messages'] == done['messages']
+    assert 'removed' not in str(target)
+    if copy:
+        assert store.get(sid) == done
+        store.delete(sid, done['revision'])
+    with store.transaction() as db:
+        assert db.execute('SELECT data, summary FROM conversations WHERE id=? AND deleted=1',
+                          (sid,)).fetchone() == ('{}', None)

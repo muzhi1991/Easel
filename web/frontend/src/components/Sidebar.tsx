@@ -1,3 +1,5 @@
+import { isLegacySide } from '../lib/sessionHistory';
+import { groupVisibleSessions, sideTitle } from '../lib/side-session';
 import SettingsSelect from './SettingsSelect';
 import { useEffect, useState } from 'react';
 import type { ChatSession } from '../lib/store';
@@ -6,7 +8,7 @@ import type { ComponentType } from 'react';
 import {
   IconChat, IconSkills, IconOutputs, IconAccounts, IconProfile,
   IconNewChat, IconEdit, IconArchive, IconUnarchive, IconTrash, IconChevron,
-  IconDashboard,
+  IconDashboard, IconSideSession,
 } from './icons';
 import { IconGear } from './settingsIcons';
 import ThemeToggle from './ThemeToggle';
@@ -21,6 +23,7 @@ interface SidebarProps {
   onPersonaChange: (persona: string) => void;
   onNewProfile: () => void;
   sessions: ChatSession[];
+  draftSessionIds: Set<string>;
   onImportLocal: () => void;
   activeSessionId: string | null;
   onSessionSelect: (id: string) => void;
@@ -53,6 +56,7 @@ export default function Sidebar({
   onPersonaChange,
   onNewProfile,
   sessions,
+  draftSessionIds,
   onImportLocal,
   activeSessionId,
   onSessionSelect,
@@ -71,7 +75,12 @@ export default function Sidebar({
   const [showAll, setShowAll] = useState(false);
   useEffect(() => { setShowAll(false); }, [selectedPersona]);
   const visible = showAll ? sessions : sessions.filter(s => (s.persona || '') === selectedPersona);
-  const active = visible.filter((s) => !s.archived && ((s.messageCount ?? s.messages.length) > 0 || s.id === activeSessionId));
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const parentIds = new Set(visible.filter(s => !s.archived).map(s => s.parentSessionId));
+  const { roots, children } = groupVisibleSessions(visible.filter(s => !s.archived &&
+    (draftSessionIds.has(s.id) || s.parentSessionId || parentIds.has(s.id) || (s.pendingInjectionCount || s.pendingInjections?.length || 0) > 0 || (s.messageCount ?? s.messages.length) > 0 || s.id === activeSessionId)));
+  const currentParent = visible.find(s => s.id === activeSessionId)?.parentSessionId;
+  const isOpen = (id: string) => id === currentParent || expanded[id];
   const archived = visible.filter((s) => s.archived);
 
   const renderItem = (s: ChatSession, isArchived: boolean) => {
@@ -81,8 +90,14 @@ export default function Sidebar({
         className={`session-item ${s.id === activeSessionId ? 'active' : ''}`}
         onClick={() => onSessionSelect(s.id)}
       >
-        <span className="session-item-title" title={s.title}>{s.title}{showAll && <small className="local-history-badge">{s.persona || '通用模式'}</small>}{s.source !== 'server' && <small className="local-history-badge">本地旧记录</small>}</span>
-        <div className="session-actions">
+        {children.has(s.id) && <button className={`session-toggle ${isOpen(s.id) ? 'open' : ''}`}
+          aria-expanded={!!isOpen(s.id)} aria-label="展开旁路会话"
+          onClick={e => { e.stopPropagation(); setExpanded(prev => ({ ...prev, [s.id]: !prev[s.id] })); }}>
+          <IconChevron size={12} /></button>}
+        {s.parentSessionId && <span className="session-lead side"><IconSideSession size={13} /></span>}
+        <span className="session-item-title" title={s.title}>{s.parentSessionId ? sideTitle(s.title) : s.title}{showAll && <small className="local-history-badge">{s.persona || '通用模式'}</small>}{s.source !== 'server' && <small className="local-history-badge">本地旧记录</small>}</span>
+        {children.has(s.id) && <span className="session-side-count">{children.get(s.id)!.length}</span>}
+        {!isLegacySide(s) && <div className="session-actions">
           <button className="session-act" title="复制或移动到画像" disabled={!!s.pendingTurnId}
             onClick={(e) => { e.stopPropagation(); onTransfer(s.id); }}>↗</button>
           <button className="session-act" title="重命名"
@@ -93,7 +108,7 @@ export default function Sidebar({
           </button>
           <button className="session-act danger" title="删除"
             onClick={(e) => { e.stopPropagation(); onSessionDelete(s.id); }}><IconTrash size={14} /></button>
-        </div>
+        </div>}
       </div>
     );
   };
@@ -141,7 +156,12 @@ export default function Sidebar({
         <button className="local-history-import" aria-pressed={showAll} onClick={() => setShowAll(v => !v)}>
           {showAll ? '只看当前画像' : '显示所有画像对话'}
         </button>
-        {active.map((s) => renderItem(s, false))}
+        {roots.map(s => <div className="session-group" key={s.id}>
+          {renderItem(s, false)}
+          {isOpen(s.id) && children.has(s.id) && <div className="session-children">
+            {children.get(s.id)!.map(child => renderItem(child, false))}
+          </div>}
+        </div>)}
         {sessions.some((s) => s.source !== 'server' && s.messages.length > 0) && <button
           className="local-history-import" onClick={onImportLocal}>迁移本浏览器旧对话</button>}
 

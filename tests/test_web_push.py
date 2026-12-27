@@ -64,8 +64,10 @@ def test_public_key_persistent_private_and_encrypted_delivery(tmp_path, device, 
 
 
 @pytest.mark.parametrize('outcome', ['success', 'error', 'exception', 'disabled'])
-def test_once_per_turn_without_browser_or_replay(tmp_path, device, monkeypatch, outcome):
+@pytest.mark.parametrize('side', [False, True])
+def test_once_per_turn_without_browser_or_replay(tmp_path, device, monkeypatch, outcome, side):
     web._conversations().create(dict(id='shared_phone', title='private', created=1))
+    target = web._conversations().derive('shared_phone', 5, revision=1) if side else web._conversations().get('shared_phone')
     monkeypatch.setattr(web, '_shared_backend', lambda *_: 'api')
     monkeypatch.setattr(web, '_harness_settings', lambda: {})
     monkeypatch.setattr(web, '_direct_chat_content', lambda req: (req.message, 'system'))
@@ -81,7 +83,7 @@ def test_once_per_turn_without_browser_or_replay(tmp_path, device, monkeypatch, 
         emit('error' if outcome == 'error' else 'token', 'private result')
     monkeypatch.setattr(web, '_run_direct_chat', run)
     async def scenario():
-        req = web.ChatRequest(message='private question', sessionId='phone', conversationId='shared_phone',
+        req = web.ChatRequest(message='private question', sessionId=target['agentSessionId'], conversationId=target['id'],
                               turnId='turn1', revision=1, pushSubscription=None if outcome == 'disabled' else device)
         assert 'pushSubscription' not in req.model_dump()
         await web.api_chat_stream(req)  # Disconnect without consuming the stream.
@@ -92,6 +94,6 @@ def test_once_per_turn_without_browser_or_replay(tmp_path, device, monkeypatch, 
             await web.api_chat_stream(req)
         assert exc.value.status_code == 409
     asyncio.run(scenario())
-    assert pushes == ([] if outcome == 'disabled' else [(device, 'shared_phone', 'turn1')])
-    data = web._conversations().get('shared_phone')
+    assert pushes == ([] if outcome == 'disabled' else [(device, target['id'], 'turn1')])
+    data = web._conversations().get(target['id'])
     assert len(data['messages']) == 2 and device.endpoint not in json.dumps(data)

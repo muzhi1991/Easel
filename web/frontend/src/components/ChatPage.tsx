@@ -5,12 +5,36 @@ import QuestionCards from './QuestionCards';
 import BrushEntry from './BrushEntry';
 import RunRecovery from './RunRecovery';
 import type { ChatSession, ChatMessage, StreamState } from '../lib/store';
-import { historyEnd } from '../lib/sessionHistory';
+import { historyEnd, isLegacySide, missingBody, missingDetails } from '../lib/sessionHistory';
 import { uploadFiles, adoptOversize } from '../lib/api';
 import type { UploadedFile, ThinkingLevel } from '../lib/api';
-import { IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
+import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFile } from './icons';
+
+export interface DraftOwner {
+  sessionId: string;
+  persona: string;
+  localEpoch: number;
+  serverEpoch: number;
+}
+
+export interface ChatDraft {
+  owner: DraftOwner;
+  text: string;
+  files: UploadedFile[];
+  conclusion?: { text: string; sideRevision: number };
+  bringing?: boolean;
+}
 
 interface ChatPageProps {
+  draft?: ChatDraft;
+  personaPatching: boolean;
+  uploading: boolean;
+  onUploadChange: (delta: 1 | -1) => void;
+  updateDraft: (update: (draft: ChatDraft) => ChatDraft) => void;
+  sideCount?: number;
+  onOpenSidePanel?: () => void;
+  onReturnToParent?: () => void;
+  onRemoveInjection?: (id: string) => void;
   apiDirect: boolean;
   session: ChatSession;
   historyLoading?: boolean;
@@ -46,11 +70,15 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ apiDirect, session, stream, historyLoading = false, readOnly = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
-  const [input, setInput] = useState('');
+export default function ChatPage({ draft, updateDraft, personaPatching, uploading, onUploadChange, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+  const legacySide = isLegacySide(session);
+  const readOnly = offline || legacySide || personaPatching;
+  const input = draft?.text ?? '';
+  const attachments = draft?.files ?? [];
+  const setInput = (value: string) => updateDraft(d => ({ ...d, text: value }));
+  const setAttachments = (change: (files: UploadedFile[]) => UploadedFile[]) =>
+    updateDraft(d => ({ ...d, files: change(d.files) }));
   const [submitting, setSubmitting] = useState(false);
-  const [attachments, setAttachments] = useState<UploadedFile[]>([]);
-  const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [maxMb, setMaxMb] = useState(50);
   const messagesRef = useRef<HTMLDivElement>(null);
@@ -67,9 +95,10 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
   // Initial activity also includes lock waits. Only fresh output rules out a queue.
   const liveOutput = stream && !stream.recovery && (stream.content || stream.thinking || stream.questions.length);
   const waitingForHistory = session.source === 'server' && !!session.revision
-    && (!session.historyLoaded || !session.messages.length && (session.messageCount || 0) > 0);
+    && (!session.historyLoaded || missingBody(session));
+  const needsDetails = missingDetails(session);
   const missingLatest = waitingForHistory || (session.source === 'server' && historyEnd(session) < (session.messageCount || 0));
-  const isEmpty = !waitingForHistory && session.messages.length === 0 && !isStreaming;
+  const isEmpty = !legacySide && !session.parentSessionId && !session.pendingInjectionCount && !waitingForHistory && session.messages.length === 0 && !isStreaming;
 
   useEffect(() => {
     fetch('/api/upload/limits').then((r) => r.json())
@@ -84,27 +113,20 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
     const big = arr.filter((f) => f.size > cap);
     const small = arr.filter((f) => f.size <= cap);
 
-    if (big.length) {
-      // 超限：不走上传通道，复制进收件箱后作为普通附件（界面零新增元素）
-      setUploading(true);
-      try {
-        const saved = await adoptOversize(big, session.id);
-        setAttachments((a) => [...a, ...saved]);
-      } catch (err) {
-        alert((err as Error).message || '超限文件处理失败');
-      } finally {
-        setUploading(false);
-      }
-    }
-    if (!small.length) return;
-    setUploading(true);
+    onUploadChange(1);
     try {
-      const saved = await uploadFiles(small, session.id);
-      setAttachments((a) => [...a, ...saved]);
-    } catch (err) {
-      alert((err as Error).message || '上传失败');
+      // Both routes belong to the same selection and captured draft owner.
+      for (const [files, upload] of [[big, adoptOversize], [small, uploadFiles]] as const) {
+        if (!files.length) continue;
+        try {
+          const saved = await upload(files, session.id);
+          setAttachments(current => [...current, ...saved]);
+        } catch (err) {
+          alert((err as Error).message || '上传失败');
+        }
+      }
     } finally {
-      setUploading(false);
+      onUploadChange(-1);
     }
   };
   const onDrop = (e: React.DragEvent) => {
@@ -168,13 +190,13 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
 
   const handleSend = async () => {
     const trimmed = input.trim();
-    if ((!trimmed && attachments.length === 0) || isStreaming || uploading || submitting || missingLatest || readOnly) return;
+    if ((!trimmed && attachments.length === 0) || isStreaming || uploading || submitting || needsDetails || missingLatest || readOnly) return;
     // 附件通过结构化字段发送；用户消息气泡只显示用户实际输入的文字。
     setSubmitting(true);
     followMessagesRef.current = true;
     try {
       if (await onSend(trimmed, attachments)) {
-        setInput((current) => current.trim() === trimmed ? '' : current);
+        updateDraft(d => d.text.trim() === trimmed ? { ...d, text: '' } : d);
         const sent = new Set(attachments.map((a) => a.path));
         setAttachments((current) => current.filter((a) => !sent.has(a.path)));
       }
@@ -215,6 +237,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
           ref={textareaRef}
           className="chat-input"
           placeholder={dragOver ? '松手上传素材…' : hero ? '把你的想法告诉我，选题 / 文案 / 卡片 / 视频 / 发布都行…（可拖入图片/文档当素材）' : '发消息…（Enter 发送，Shift+Enter 换行，可拖入/粘贴素材）'}
+          disabled={personaPatching}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onCompositionStart={() => { isComposingRef.current = true; }}
@@ -223,10 +246,10 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
           onKeyDown={handleKeyDown}
           onPaste={onPaste}
           rows={1}
-          autoFocus={hero && !window.matchMedia('(max-width: 767px), (max-width: 1023px) and (pointer: coarse)').matches}
+          autoFocus={hero && !window.matchMedia('(max-width: 768px), (max-width: 1023px) and (pointer: coarse)').matches}
         />
       </div>
-      <input ref={fileInputRef} type="file" multiple hidden
+      <input ref={fileInputRef} type="file" multiple hidden disabled={personaPatching}
         onChange={(e) => { if (e.target.files) doUpload(e.target.files); e.target.value = ''; }} />
       <div className="composer-bar">
         <button className="composer-attach-btn" onClick={() => fileInputRef.current?.click()}
@@ -237,7 +260,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
         {isStreaming ? (
           <button className="send-btn" onClick={onStop} title="停止生成"><IconStop size={15} /></button>
         ) : (
-          <button className="send-btn" onClick={handleSend} disabled={(!input.trim() && !attachments.length) || uploading || submitting || missingLatest || readOnly} title="发送"><IconArrowUp size={17} /></button>
+          <button className="send-btn" onClick={handleSend} disabled={(!input.trim() && !attachments.length) || uploading || submitting || needsDetails || missingLatest || readOnly} title="发送"><IconArrowUp size={17} /></button>
         )}
       </div>
       <div className="composer-hint">{isStreaming ? '生成中…' : 'Enter 发送 · Shift+Enter 换行'}</div>
@@ -252,9 +275,18 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
   }
 
   // ---- 空态：居中欢迎页 ----
+  const navigation = (onOpenSidePanel || onReturnToParent) && <div className="chat-side-anchor">
+    {onOpenSidePanel && <button className="chat-side-btn chat-side-icon" onClick={onOpenSidePanel} title="旁路会话" aria-label="旁路会话">
+      <IconSideSession size={16} />{!!sideCount && <span className="chat-side-count">{sideCount}</span>}
+    </button>}
+    {onReturnToParent && <button className="chat-side-btn" onClick={onReturnToParent}>
+      <IconArrowLeft size={14} />返回主会话
+    </button>}
+  </div>;
   if (isEmpty) {
     return (
       <div className="chat-page">
+        {navigation}
         <div className="chat-hero">
           <div className="chat-hero-brand">
             <img src="./static/easel-icon-transparent.png" alt="" />
@@ -287,6 +319,21 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
 
   return (
     <div className="chat-page">
+      {navigation}
+      {legacySide && <div className="history-notice" role="status">旧版本地旁路记录仅供查看和复制，无法安全迁移或继续发送。</div>}
+      {legacySide && !!session.pendingInjections?.length && <details className="seed-card">
+        <summary>本地待带入结论（只读）</summary>
+        {session.pendingInjections.map((item, i) => <p key={item.id || i}>{item.text}</p>)}
+      </details>}
+      {session.seedSnapshot && <details className="seed-card">
+        <summary className="seed-card-title">交接上下文 · {session.seedSnapshot.mainTitle} · {session.seedSnapshot.turnsLabel}{session.seedSnapshot.truncated && '（已截断）'}</summary>
+        <div className="seed-card-body">
+          {session.seedSnapshot.items.map((item, i) => <div key={i} className="seed-card-turn">
+            <span className={`seed-card-role ${item.role}`}>{item.role === 'user' ? '用户' : '助手'}</span>
+            <span className="seed-card-content">{item.content}</span>
+          </div>)}
+        </div>
+      </details>}
       <div className="chat-messages" ref={messagesRef}
         onScroll={(event) => {
           const el = event.currentTarget;
@@ -321,7 +368,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
             {historyError && <span>{historyError}</span>}
             <button className="btn btn-sm" disabled={historyLoading || readOnly} onClick={() => {
               followMessagesRef.current = false;
-              void onLoadHistory?.(!missingLatest);
+              void onLoadHistory?.(!needsDetails && !missingLatest);
             }}>{historyLoading ? '正在加载…' : historyError ? '重试加载消息' : missingLatest ? '加载新消息' : '加载更早消息'}</button>
           </div>}
           {displayMessages.map((msg, i) => {
@@ -346,7 +393,7 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
                 const prevUser = pi >= 0 && session.messages[pi]?.role === 'user' ? session.messages[pi] : null;
                 actions = {
                   onCopy: copy,
-                  onRename: () => onRename((session.messageStart || 0) + i, msg.artifactTitle),
+                  onRename: legacySide ? undefined : () => onRename((session.messageStart || 0) + i, msg.artifactTitle),
                   onRetry: (isLastFinal && prevUser)
                     ? () => onResend(pi, prevUser.content, prevUser.attachments, prevUser.agentContent)
                     : undefined,
@@ -364,23 +411,38 @@ export default function ChatPage({ apiDirect, session, stream, historyLoading = 
                 stillWorking={live ? stream!.stillWorking : ''}
                 actions={actions}
               />
-              {!live && msg.questions && <QuestionCards questions={msg.questions} onDone={onQuestionAnswered} onClosed={onQuestionClosed} />}
+              {!legacySide && !live && msg.questions && <QuestionCards questions={msg.questions} onDone={onQuestionAnswered} onClosed={onQuestionClosed} />}
               </div>
             );
           })}
           {isStreaming && (stream!.questions?.length ?? 0) > 0 && (
             <QuestionCards questions={stream!.questions || []} onDone={(qid) => onQuestionAnswered?.(qid)} onClosed={onQuestionClosed} />
           )}
-          {session.pendingTurnId && !waitingForHistory && !liveOutput && (
+          {!legacySide && session.pendingTurnId && !waitingForHistory && !liveOutput && (
             <RunRecovery key={`${session.pendingTurnId}:${stream?.recovery ?? 'new'}`}
               turnId={session.pendingTurnId} streaming={isStreaming && stream?.recovery !== 'manual'} />
           )}
         </div>
       </div>
 
-      <div className="chat-input-area">
-        <div className="chat-input-inner">{inputBox(false)}</div>
-      </div>
+      {!legacySide && <div className="chat-input-area">
+        <div className="chat-input-inner">
+          {!!session.pendingInjections?.length && <div className="chat-injection-bar">
+            <span className="chat-injection-label">待带入结论 · 随下次提问发送</span>
+            <div className="chat-injection-items">
+              {session.pendingInjections.map(item => <div className="chat-injection-chip" key={item.id}>
+                <details><summary className="chat-injection-chip-title">{item.sideTitle}</summary>
+                  <div className="chat-injected-text">{item.text}</div></details>
+                <button className="chat-injection-x" aria-label="移除结论" disabled={readOnly || isStreaming}
+                  onClick={() => onRemoveInjection?.(item.id)}>×</button>
+              </div>)}
+            </div>
+            <button className="chat-injection-send" disabled={readOnly || isStreaming || submitting || missingLatest || !!session.pendingTurnId}
+              onClick={() => void onSend('请参考带回的旁路会话结论，继续主会话。')}>立即发送</button>
+          </div>}
+          {inputBox(false)}
+        </div>
+      </div>}
     </div>
   );
 }

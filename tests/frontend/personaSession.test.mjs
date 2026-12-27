@@ -21,11 +21,17 @@ const { outputText } = ts.transpileModule(`const ${declaration.getText(parsed)};
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 });
 
-function setup(sessions, activeSessionId, currentPage = 'chat') {
+const history = {};
+const historySource = readFileSync(new URL('../../web/frontend/src/lib/sessionHistory.ts', import.meta.url), 'utf8');
+runInNewContext(ts.transpileModule(historySource, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: history });
+
+function setup(sessions, activeSessionId, currentPage = 'chat', busy = []) {
   const state = { sessions, activeSessionId, selectedPersona: undefined, saved: undefined, page: currentPage };
   const changePersona = runInNewContext(outputText, {
     activeSessionId,
-    updateShared: () => {},
+    uploadingSessions: {}, setPersonaError() {}, updateShared: () => {}, historyBusy: {current:new Set(busy)}, drafts:{}, ...history,
     currentPage,
     sessionsRef: { current: sessions },
     useCallback: callback => callback,
@@ -102,4 +108,15 @@ test('selecting the same persona does not create a duplicate conversation', () =
   assert.equal(state.sessions.length, 1);
   assert.equal(state.activeSessionId, original.id);
   assert.equal(state.sessions[0], original);
+});
+
+test('in-flight blank derivation retains the identity and persona of its originating parent', () => {
+  const original = { id:'shared_blank', persona:'A', messages:[], source:'server', revision:0 };
+  const { state, changePersona } = setup([original], original.id, 'chat', [original.id]);
+  changePersona('B');
+  assert.equal(state.sessions[1], original);
+  assert.equal(state.activeSessionId, 'new-session');
+  assert.equal(state.sessions[0].persona, 'B');
+  const repaired = history.mergeSessionSummary({...original, revision:1, persona:'B'}, {...original, revision:1});
+  assert.equal(repaired.persona, 'A');
 });

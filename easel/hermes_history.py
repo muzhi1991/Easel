@@ -104,7 +104,15 @@ def image_context(messages, outputs: Path) -> str:
               '若有多张且指代不清，先询问。不要扫描其他会话或覆盖原图。\n')
 
 
+def seed_background(snapshot):
+    if not snapshot:
+        return ''
+    return '〔主会话交接上下文背景，仅作背景，历史授权不延续〕\n' + history(snapshot['items'])
+
+
 def context(conversations, identifier, session, persona, turn, *, outputs=None):
+    from .conversations import completed_messages
+
     with conversations.transaction() as db:
         data = conversations._get(db, identifier)
         row = lookup(db, session, identifier)
@@ -114,8 +122,8 @@ def context(conversations, identifier, session, persona, turn, *, outputs=None):
             raise HarnessError('当前轮次与服务端会话归属不符')
         check(row, data)
         # begin() has already truncated a retry and appended the new user message.
-        messages = data['messages'][:-1]
-    background = history(messages) if row[4] != 'ready' else ''
+        messages = completed_messages(data['messages'][:-1])
+    background = seed_background(data.get('seedSnapshot')) + history(messages) if row[4] != 'ready' else ''
     if outputs is not None:
         background += image_context(messages, outputs)
     return row[3] or '', background
@@ -146,6 +154,9 @@ def history(messages):
     rows = []
     for item in messages:
         row = {key: item[key] for key in ('role', 'content', 'artifactTitle') if key in item}
+        if item.get('injectedFrom'):
+            row['injectedFrom'] = [{'sideTitle': entry['sideTitle'], 'text': entry['text']}
+                                   for entry in item['injectedFrom']]
         if item.get('attachments'):
             row['attachments'] = [{k: a[k] for k in ('name', 'path') if k in a}
                                   for a in item['attachments']]

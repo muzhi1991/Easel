@@ -36,6 +36,16 @@ function MessageTime({ timestamp }: { timestamp?: number }) {
   </time>;
 }
 
+function InjectedNote({ sources }: { sources: NonNullable<ChatMessage['injectedFrom']> }) {
+  return <details className="chat-injected">
+    <summary className="chat-injected-tag">⤷ 已带入旁路结论 · {sources.length} 条</summary>
+    {sources.map((source, i) => <div className="chat-injected-item" key={i}>
+      <div className="chat-injected-src">{source.sideTitle}</div>
+      <div className="chat-injected-text">{source.text}</div>
+    </div>)}
+  </details>;
+}
+
 function MessageFooter({ actions, timestamp, role }: { actions?: BubbleActions } & Pick<ChatMessage, 'timestamp' | 'role'>) {
   if (!actions && timestamp == null) return null;
   const time = <MessageTime timestamp={timestamp} />;
@@ -91,6 +101,7 @@ export default function MessageBubble({ message, isStreaming, thinking, activity
             {message.content.trim() && <div>{message.content}</div>}
             {attachments.length > 0 && <MessageAttachments files={attachments} />}
           </div>
+          {!!message.injectedFrom?.length && <InjectedNote sources={message.injectedFrom} />}
           <MessageFooter actions={actions} timestamp={message.timestamp} role={message.role} />
         </div>
       </div>

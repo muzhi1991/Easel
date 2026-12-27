@@ -22,9 +22,9 @@ function workerVersion(worker: ServiceWorker): Promise<string | null> {
   });
 }
 
-export default function PwaNotice({ busy }: { busy: boolean }) {
+export default function PwaNotice({ busy, hasSavedDraft }: { busy: boolean; hasSavedDraft: boolean }) {
   const busyRef = useRef(busy);
-  busyRef.current = busy;
+  busyRef.current = busy || hasSavedDraft;
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null);
   const [install, setInstall] = useState<InstallPrompt | null>(null);
   const [notice, setNotice] = useState('');

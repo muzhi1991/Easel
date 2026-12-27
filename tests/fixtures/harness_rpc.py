@@ -142,6 +142,13 @@ while True:
         if "id" in message:
             reply(message, {})
     elif method in ("turn/start", "session/prompt"):
+        if mode == "hermes-tool-only":
+            send({"method": "session/update", "params": {"sessionId": session_id, "update": {
+                "sessionUpdate": "tool_call_update", "toolCallId": "call-1",
+                "title": "prepare draft", "status": "completed"}}})
+            reply(message, {"stopReason": "end_turn"})
+            mode = "normal"
+            continue
         if mode == "permission":
             permission()
         if mode == "hermes-tools":

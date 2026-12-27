@@ -205,6 +205,8 @@ process.stdout.write(JSON.stringify(out));"""
       const page=(start,end,revision=1,epoch=0) => ({...s,revision,historyEpoch:epoch,messageStart:start,messageCount:Math.max(100,end),
         messages:Array.from({length:end-start},(_,i)=>({role:'assistant',content:String(start+i)}))});
       await cache.cacheSummaries([s]);
+      await cache.cacheMessagePage(page(100,100));
+      assert(!await cache.readCachedHistory('race'),'an empty tail cannot hydrate an evicted body');
       await Promise.all([cache.cacheMessagePage(page(50,100)),cache.cacheMessagePage(page(0,50))]);
       let loaded=await cache.readCachedHistory('race');
       assert(loaded.messages.length===100 && loaded.messageStart===0,'concurrent pages must merge');
@@ -216,7 +218,9 @@ process.stdout.write(JSON.stringify(out));"""
       assert(!await cache.readCachedHistory('race'),'old epoch resurrected');
       await cache.cacheMessagePage({...page(0,1,3,1),messageCount:1});
       assert((await cache.readCachedHistory('race')).messages.length===1,'new epoch missing');
-      await cache.cacheSummaries([]);
+      await cache.cacheSummaries([],true,new Map([['race',2]]));
+      assert((await cache.readCachedHistory('race')).revision===3,'stale list deleted newer history');
+      await cache.cacheSummaries([],true,new Map([['race',3]]));
       await cache.cacheMessagePage(page(0,50));
       assert(!await cache.readCachedHistory('race'),'deleted history resurrected');
       await cache.cacheSummaries([s]);
@@ -240,6 +244,77 @@ process.stdout.write(JSON.stringify(out));"""
     assert disabled.evaluate("cache.readCachedHistory('race')") is None
     context.close()
     print('native IndexedDB races/epoch/deletion/quota: PASS')
+
+
+def slow_list_check(browser, url):
+    """A real timer tick during each slow GET must leave that response usable."""
+    context = browser.new_context(service_workers='block')
+    context.add_init_script("localStorage.setItem('easel_onboarding_seen','1')")
+    page = context.new_page()
+    page.set_default_timeout(9000)
+    pending = []
+    slow = False
+    stalled = []
+
+    def summary(revision):
+        return dict(id='shared_slow', title=f'Slow list {revision}', created=1, source='server',
+                    revision=revision, historyEpoch=0, messageCount=1)
+
+    def api(route):
+        path = urlparse(route.request.url).path
+        if path == '/api/conversations':
+            if not stalled:
+                stalled.append(route)  # Never answer the first, uncached GET.
+            elif slow:
+                pending.append(route)
+            else:
+                route.fulfill(json=[summary(1)])
+        elif path in ('/api/status', '/api/settings/bootstrap'):
+            route.fulfill(json=dict(gateway=True, transport='api', personas=[], modelConfigured=True))
+        elif path == '/api/personas':
+            route.fulfill(json=[])
+        else:
+            route.fulfill(status=404, json={})
+
+    context.route('**/api/**', api)
+    page.goto(url, wait_until='domcontentloaded')
+    timeout = page.get_by_text('会话列表请求超时', exact=False)
+    timeout.wait_for(timeout=19000)
+    # Dismissing the diagnostic must not cancel the next automatic poll.
+    with page.expect_request('**/api/conversations'):
+        page.get_by_role('button', name='关闭提示', exact=True).click()
+        timeout.wait_for(state='hidden')
+    page.locator('.session-item-title', has_text='Slow list 1').wait_for()
+    page.get_by_text('正在核对服务端记录', exact=False).wait_for(state='hidden')
+    page.locator('.new-chat-btn').click()
+    page.wait_for_selector('.composer-attach-btn:enabled')
+    assert stalled[0].request.failure, 'hung GET was not aborted'
+    stalled[0].abort()  # Release Playwright's route after the browser cancelled it.
+    slow = True
+    with page.expect_request('**/api/conversations'):
+        page.reload(wait_until='domcontentloaded')
+    notice = page.get_by_text('正在核对服务端记录', exact=False)
+    notice.wait_for()
+    for revision in (2, 3):
+        if not pending:
+            page.wait_for_event('request', predicate=lambda r: r.url.endswith('/api/conversations'))
+        page.wait_for_timeout(6050)
+        assert len(pending) == 1, '5s polling replaced an in-flight list'
+        pending.pop().fulfill(json=[summary(revision)])
+        page.locator('.session-item-title', has_text=f'Slow list {revision}').wait_for()
+        notice.wait_for(state='hidden')
+        cached = page.evaluate("""() => new Promise((resolve, reject) => {
+          const open = indexedDB.open('easel-history-v1:/');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const req = open.result.transaction('summaries').objectStore('summaries').get('shared_slow');
+            req.onsuccess = () => { open.result.close(); resolve(req.result); };
+            req.onerror = () => reject(req.error);
+          };
+        })""")
+        assert cached['revision'] == revision and cached['title'] == f'Slow list {revision}'
+    context.close()
+    print('dismissed cold timeout recovery / two consecutive 6s lists / verified React state / native IndexedDB: PASS')
 
 
 def update_check(browser):
@@ -266,7 +341,9 @@ def update_check(browser):
 
     busy_other = False
     context = browser.new_context()
-    context.add_init_script("localStorage.setItem('easel_onboarding_seen','1')")
+    context.add_init_script("""localStorage.setItem('easel_onboarding_seen','1');
+        localStorage.setItem('easel_sessions', JSON.stringify([{id:'legacy', title:'Legacy side', created:1,
+          parentSessionId:'gone', pendingTurnId:'abandoned', messages:[{role:'user', content:'old'}]}]))""")
     def api(route):
         path = urlparse(route.request.url).path
         if path.endswith('/conversations'):
@@ -291,6 +368,7 @@ def update_check(browser):
             tab.goto(url, wait_until='domcontentloaded')
             tab.evaluate('navigator.serviceWorker.ready.then(() => true)')
             tab.wait_for_function('!!navigator.serviceWorker.controller')
+            tab.locator('.session-item-title', has_text='Legacy side').wait_for()
         old_caches = page.evaluate('caches.keys()')
         # Force a second installation without changing the shell version.
         # Neither updatefound nor reopening a page with reg.waiting should prompt.
@@ -354,5 +432,6 @@ if __name__ == '__main__':
         app_check(browser, args.url, False)
         app_check(browser, args.url, True)
         if args.browser == 'chromium':
+            slow_list_check(browser, args.url)
             update_check(browser)
         browser.close()
