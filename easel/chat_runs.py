@@ -9,6 +9,11 @@ import uuid
 from easel.run_store import RunRecord, RunStore
 
 
+def direct_prompt(row):
+    text = (row.get('agentContent') or row['content']).strip()
+    return '请分析这些附件' if not text and row.get('attachments') else text
+
+
 def valid_turn_id(value: object) -> bool:
     """New turn IDs must be unambiguous filenames on Windows too."""
     return (isinstance(value, str) and re.fullmatch(r'[a-z0-9_-]{1,160}', value) is not None

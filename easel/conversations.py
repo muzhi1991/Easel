@@ -13,6 +13,7 @@ import time
 import uuid
 
 from . import hermes_history
+from .chat_runs import direct_prompt
 from .persona import profile_exists as default_profile_exists
 
 
@@ -49,7 +50,8 @@ class Conversations:
                 # One transactional migration; subsequent list reads never load
                 # message blobs. All writes keep the summary in the same commit.
                 db.execute('ALTER TABLE conversations ADD COLUMN summary TEXT')
-                db.execute("UPDATE conversations SET summary = json_set(json_remove(data, '$.messages', '$.seedSnapshot', '$.pendingInjections'), "
+                db.execute("UPDATE conversations SET summary = json_set(json_remove(data, '$.messages', "
+                           "'$.seedSnapshot', '$.pendingInjections', '$.truncatedAttachments'), "
                            "'$.pendingInjectionCount', coalesce(json_array_length(data, '$.pendingInjections'), 0), "
                            "'$.messageCount', json_array_length(data, '$.messages'), "
                            "'$.historyEpoch', coalesce(json_extract(data, '$.historyEpoch'), 0)) WHERE deleted=0")
@@ -67,7 +69,8 @@ class Conversations:
 
     @staticmethod
     def summary(data):
-        return {**{key: value for key, value in data.items() if key not in ('messages', 'seedSnapshot', 'pendingInjections')},
+        excluded = ('messages', 'seedSnapshot', 'pendingInjections', 'truncatedAttachments')
+        return {**{key: value for key, value in data.items() if key not in excluded},
                 'pendingInjectionCount': len(data.get('pendingInjections', [])),
                 'messageCount': len(data.get('messages', [])), 'historyEpoch': data.get('historyEpoch', 0)}
 
@@ -288,7 +291,7 @@ class Conversations:
                     'archived': False, 'contextPending': True, 'transferCount': len(source['messages'])}
             data['agentSessionId'] = data['id'].removeprefix('shared_')
             for field in ('sessionKey', 'pendingTurnId', 'turnStarted', 'personaEpoch', 'parentSessionId', 'derivedAt',
-                          'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount'):
+                          'seedTurns', 'seedSnapshot', 'pendingInjections', 'pendingInjectionCount', 'truncatedAttachments'):
                 data.pop(field, None)
             for message in data['messages']:
                 if message.pop('injectedFrom', None):
@@ -320,6 +323,25 @@ class Conversations:
                  '不构成新的公开发布/付费/账号变更授权。\n' + payload + '\n【/旁路会话 · 结论带回】\n\n')
         return {**message, 'injectedFrom': taken, 'agentContent': block + text}
 
+    @staticmethod
+    def _remember_truncated_attachments(data, start):
+        # The API file is replaced only on success. Keep enough information
+        # to recognize pre-upgrade pairs even if the new request never finishes.
+        messages = data['messages']
+        records = data.get('truncatedAttachments', [])
+        for i in range(start, len(messages) - 1):
+            user, answer = messages[i], messages[i + 1]
+            if user['role'] != 'user' or not user.get('attachments') or answer['role'] != 'assistant':
+                continue
+            record = dict(prompt=direct_prompt(user), reply=answer['content'], attachments=user['attachments'])
+            if record in records:
+                records.remove(record)
+            records.append(record)
+            if len(records) > 128:
+                records.pop(0)
+        if records:
+            data['truncatedAttachments'] = records
+
     def begin(self, identifier, revision, turn_id, message, title, truncate_at=None, *, hermes=False,
               consume_injection_ids=None):
         with self.transaction() as db:
@@ -350,6 +372,7 @@ class Conversations:
                     message = {k: v for k, v in message.items() if k != 'agentContent'}
                 if 'transferCount' in data:
                     data['transferCount'] = min(truncate_at, data['transferCount'])
+                self._remember_truncated_attachments(data, truncate_at)
                 data['messages'] = data['messages'][:truncate_at]
                 data['historyEpoch'] = data.get('historyEpoch', 0) + 1
             elif consume_injection_ids:

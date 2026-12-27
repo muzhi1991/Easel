@@ -213,3 +213,36 @@ def test_duplicate_job_does_not_lock_an_unstarted_shared_conversation(api, monke
                      'revision': 1, 'turnId': 'duplicate', 'message': 'hello'})
     assert reply.status_code == 409
     assert api.get('/api/conversations/shared_old').json() == before
+
+
+@pytest.mark.parametrize('copy', [True, False])
+def test_truncated_attachments_are_private_deduplicated_and_bound_to_source(store, copy):
+    def exchange(name):
+        ref = dict(id=name, name=name, path=f'_inbox/{name}')
+        return [dict(role='user', content='', attachments=[ref]), dict(role='assistant', content=name)]
+
+    prefix, first, last = exchange('keep'), exchange('first'), exchange('last')
+    first[0]['agentContent'] = 'actual prompt'
+    sid = 'shared_old'
+    store.create(conversation(messages=prefix + first + first + last), importing=True)
+    replacement = dict(role='user', content='edited')
+    with pytest.raises(Conflict):
+        store.begin(sid, 0, 'stale', replacement, '', truncate_at=2)
+    assert 'truncatedAttachments' not in store.get(sid)
+    store.begin(sid, 1, 'retry', replacement, '', truncate_at=2)
+    # Open a new connection before the model has produced any reply.
+    data = Conversations(store.path).get(sid)
+    assert data['truncatedAttachments'] == [
+        dict(prompt='actual prompt', reply='first', attachments=first[0]['attachments']),
+        dict(prompt='请分析这些附件', reply='last', attachments=last[0]['attachments'])]
+    assert 'truncatedAttachments' not in store.list()[0]
+    assert 'truncatedAttachments' not in store.page(sid)
+    done = store.finish(sid, 'retry', dict(role='assistant', content='new answer'))
+    target = store.transfer(sid, done['revision'], 'target', copy=copy)
+    assert 'truncatedAttachments' not in store.get(target['id'])
+    if copy:
+        assert store.get(sid)['truncatedAttachments'] == data['truncatedAttachments']
+        store.delete(sid, done['revision'])
+    with store.transaction() as db:
+        assert db.execute('SELECT data, summary FROM conversations WHERE id=? AND deleted=1',
+                          (sid,)).fetchone() == ('{}', None)

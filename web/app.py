@@ -4188,8 +4188,9 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
                 try:
                     shared = _conversations().get('shared_' + sk)
                 except ConversationMissing:
-                    return [], ''
-                return shared['messages'], hermes_history.seed_background(shared.get('seedSnapshot'))
+                    return [], '', []
+                return (shared['messages'], hermes_history.seed_background(shared.get('seedSnapshot')),
+                        shared.get('truncatedAttachments', []))
 
             direct_options['load_shared_history'] = load_shared_history
         naming_token = next((token for token, binding in _NAMING_TURNS.items()

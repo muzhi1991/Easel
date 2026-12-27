@@ -7,7 +7,7 @@ import os
 import re
 from pathlib import Path
 
-from easel.chat_runs import valid_turn_id
+from easel.chat_runs import direct_prompt, valid_turn_id
 from easel.instance import data_root
 from urllib.parse import urlsplit
 
@@ -89,11 +89,6 @@ def _save_history(path, history):
     temporary.replace(path)
 
 
-def _direct_prompt(row):
-    text = (row.get('agentContent') or row['content']).strip()
-    return '请分析这些附件' if not text and row.get('attachments') else text
-
-
 _PROVENANCE = {'_sharedIndex', '_sharedTime', '_sharedTurn'}
 _SHARED_FIELDS = _PROVENANCE | {'_sharedUnverified'}
 
@@ -113,11 +108,50 @@ def _valid_tags(user, answer):
             and ('_sharedTurn' not in user or valid_turn_id(turn)))
 
 
+def _pair_key(user, answer, seed):
+    return _payload_text(user['content']).removeprefix(seed), answer['content']
+
+
+def _matches_tagged_turn(user, key, messages):
+    index = user['_sharedIndex']
+    if index + 1 >= len(messages):
+        return False
+    question, reply = messages[index:index + 2]
+    # A crash between the API rename and SQLite finish can leave a partial
+    # answer. Only the exact recovered turn ID permits that mismatch.
+    recovered = reply.get('recoveredTurnId')
+    return (question['role'] == 'user' and reply['role'] == 'assistant'
+            and user['_sharedTime'] == question.get('timestamp') and key[0] == direct_prompt(question)
+            and (key[1] == reply['content'] or (recovered and recovered == user.get('_sharedTurn'))))
+
+
+def _tagged_positions(history, messages, seed):
+    # A stale tag cannot reserve a position in a newer SQLite transcript.
+    return {user['_sharedIndex'] for user, answer in zip(history[::2], history[1::2])
+            if _valid_tags(user, answer) and _matches_tagged_turn(user, _pair_key(user, answer, seed), messages)}
+
+
+def _match_pair(rows, indices, parts, read_attachments):
+    """Return an exact position, or distinguish unavailable files from mismatches."""
+    unavailable = False
+    for index in indices:
+        row = rows[index]
+        if not parts and not row.get('attachments'):
+            return index, False
+        if parts and row.get('attachments'):
+            actual = read_attachments(row) if read_attachments else None
+            if actual is None:
+                unavailable = True
+            elif actual == parts:
+                return index, False
+    return None, unavailable
+
+
 def _pair_positions(messages, excluded=()):
     positions = {}
     for i, row in enumerate(messages[:-1]):
         if i not in excluded and row['role'] == 'user' and messages[i + 1]['role'] == 'assistant':
-            positions.setdefault((_direct_prompt(row), messages[i + 1]['content']), []).append(i)
+            positions.setdefault((direct_prompt(row), messages[i + 1]['content']), []).append(i)
     return positions
 
 
@@ -131,22 +165,34 @@ def _legacy_history(history, load_shared_history, legacy_attachments=None):
         payload = user['content']
         if isinstance(payload, list):
             if messages is None:
-                messages, seed = load_shared_history() if load_shared_history else ([], '')
-                positions = _pair_positions(messages)
+                context = load_shared_history() if load_shared_history else ([], '')
+                messages, seed = context[:2]
+                truncated = context[2] if len(context) > 2 else []
+                removed = {}
+                for i, row in enumerate(truncated):
+                    removed.setdefault((row['prompt'], row['reply']), []).append(i)
+                positions = _pair_positions(messages, _tagged_positions(history, messages, seed))
+            parts = payload[1:]
+            key = _pair_key(user, answer, seed)
             if tagged:
-                index = user['_sharedIndex']
-                if (index >= len(messages) or messages[index]['role'] != 'user'
-                        or messages[index].get('timestamp') != user['_sharedTime']):
+                if not _matches_tagged_turn(user, key, messages):
                     continue
-                matches = [index]
+                match, _ = _match_pair(messages, [user['_sharedIndex']], parts, legacy_attachments)
+                if match is None:
+                    continue
             else:
-                key = (_payload_text(payload).removeprefix(seed), answer['content'])
-                matches = positions.get(key, ())
-            rows = [messages[i] for i in matches if messages[i].get('attachments')]
-            # A genuinely independent local exchange has no shared candidate.
-            if (tagged or rows) and (not legacy_attachments or
-                                     not any(legacy_attachments(row) == payload[1:] for row in rows)):
-                continue
+                # The SQLite suffix may have disappeared before an HTTP failure
+                # left the old, unmarked history file intact.
+                match, unknown = _match_pair(truncated, removed.get(key, ()), parts, legacy_attachments)
+                if match is not None or unknown:
+                    continue
+                candidates = positions.get(key, [])
+                match, unknown = _match_pair(messages, candidates, parts, legacy_attachments)
+                if unknown:
+                    continue
+                if match is not None:
+                    candidates.remove(match)
+                # A readable mismatch is independent and consumes no position.
         yield user
         yield answer
 
@@ -166,20 +212,15 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
     previous = messages[:-1] if retry_messages is None else retry_messages
     candidates = {}
     if any(not _tagged(u, a) for u, a in zip(history[::2], history[1::2])):
-        # An independent client may have repeated the exact same exchange.
-        # Never let it claim a position already identified by a tagged pair.
-        tagged_positions = {row['_sharedIndex'] for row in history[::2]
-                            if type(row.get('_sharedIndex')) is int and '_sharedTime' in row}
-        candidates = _pair_positions(previous, tagged_positions)
+        candidates = _pair_positions(previous, _tagged_positions(history, previous, seed))
 
     selected, persisted = [], []
     cursor = len(previous)
     for pos in range(len(history) - 2, -1, -2):
         user, answer = history[pos:pos + 2]
         payload = user['content']
-        text = _payload_text(payload)
         parts = payload[1:] if isinstance(payload, list) else []
-        key = (text.removeprefix(seed), answer['content'])
+        key = _pair_key(user, answer, seed)
         matches = candidates.get(key, ())
         tagged = _tagged(user, answer)
         if tagged:
@@ -188,36 +229,16 @@ def _shared_history(history, messages, seed, legacy_attachments, retry_messages)
                 persisted.extend((answer, user))
                 continue
             index = user['_sharedIndex']
-            if (index + 1 >= cursor
-                    or previous[index]['role'] != 'user' or previous[index + 1]['role'] != 'assistant'
-                    or user['_sharedTime'] != previous[index].get('timestamp')):
-                continue
-            # A crash between the API rename and SQLite finish may leave
-            # only a partial answer. Require the exact recovered turn ID.
-            reply = previous[index + 1]
-            recovered = reply.get('recoveredTurnId')
-            if key[0] != _direct_prompt(previous[index]) or (
-                    key[1] != reply['content'] and not (recovered and recovered == user.get('_sharedTurn'))):
+            if index + 1 >= cursor or not _matches_tagged_turn(user, key, previous):
                 continue
             # A verified retry suffix can be removed even when its file is offline.
             if index >= cutoff:
                 cursor = index
                 continue
             matches = (index,)
-        unavailable = False
-        for index in reversed(matches):
-            if index + 1 >= cursor:
-                continue
-            row = previous[index]
-            if not row.get('attachments') and not parts:
-                break
-            if parts and row.get('attachments'):
-                actual = legacy_attachments(row) if legacy_attachments else None
-                if actual is None:
-                    unavailable = True
-                if actual == parts:
-                    break
-        else:
+        eligible = (i for i in reversed(matches) if i + 1 < cursor)
+        index, unavailable = _match_pair(previous, eligible, parts, legacy_attachments)
+        if index is None:
             if unavailable:
                 # Preserve the original bytes but never promote a text-only
                 # match to verified provenance until the file is readable.
