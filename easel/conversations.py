@@ -415,6 +415,8 @@ class Conversations:
                 original = data['messages'][truncate_at]
                 unchanged = (original['content'] == message['content'] and
                              (original.get('attachments') or []) == (message.get('attachments') or []))
+                if not unchanged and not message['content'].strip() and not message.get('attachments'):
+                    raise Conflict('修改后的消息不能为空')
                 if truncate_at < data.get('transferCount', 0):
                     # Legacy transfers retained hidden prompts. Even a matching
                     # retry payload may have copied one from the previous profile.

@@ -1024,15 +1024,24 @@ def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, 
     assert target['transferredAttachments'] == [ref['path']]
     assert all('transferredAttachments' not in view for view in (db.list()[0], db.page(target['id'])))
     duplicate_slash = {**ref, 'path': ref['path'].replace('/', '//')}
+    # Legacy DB rows that already stored duplicate slashes and second transfers must keep matching.
+    with db.transaction() as conn:
+        raw = db._get(conn, target['id'])
+        raw['transferredAttachments'] = [duplicate_slash['path']]
+        conn.execute('UPDATE conversations SET data=? WHERE id=?',
+                     (json.dumps(raw, ensure_ascii=False), target['id']))
     send(sandbox, target, 'retry', 'visible', attachments=[duplicate_slash], truncateAt=0)
     assert 'retry-private' in str(calls[-1]) and 'hidden' not in str(calls[-1][1:])
     assert db.get(target['id'])['transferredAttachments'] == [ref['path']]
+    retransferred = db.transfer(target['id'], db.get(target['id'])['revision'], 'target', copy=True)
+    send(sandbox, retransferred, 'retry2', 'visible', attachments=[duplicate_slash], truncateAt=0)
+    assert 'retry-private' in str(calls[-1])
     send(sandbox, target, 'next')
     assert 'retry-private' not in str(calls[-1])
     send(sandbox, target, 'replace', 'no attachment', truncateAt=0)
     assert 'transferredAttachments' not in db.get(target['id'])
     send(sandbox, target, 'denied', attachments=[ref], status=403)
-    assert len(calls) == 4
+    assert len(calls) == 5
 
 
 @pytest.mark.parametrize('has_first_answer', [True, False])
@@ -1110,3 +1119,36 @@ def test_direct_continue_rebuilds_only_visible_prompt_and_confirmed_conclusions(
     assert text.endswith('visible') and 'hidden-command' not in text
     assert text.count('confirmed') == 1 and '历史授权不延续' in text
     assert [m['content'] for m in calls[-1][2:]] == ['reply-1', 'second']
+
+
+@pytest.mark.parametrize('with_conclusion', [True, False])
+def test_empty_edited_retry_rejects_and_preserves_history_for_conclusions_and_hidden_prompts(
+    sandbox, calls, with_conclusion
+):
+    db = web._conversations()
+    target = db.create(dict(id='shared_empty_edit', title='empty edit', created=1))
+    extra = {}
+    if with_conclusion:
+        branch = db.derive(target['id'], 1, revision=1)
+        queue = db.enqueue_injection(target['id'], 2, branch['id'], 'confirmed conclusion', side_revision=1)
+        extra['consumeInjectionIds'] = [queue['pendingInjections'][0]['id']]
+    send(sandbox, target, 'first', 'first-prompt', displayMessage='first visible', **extra)
+    send(sandbox, target, 'second', 'second-prompt', displayMessage='second visible')
+    before = db.get(target['id'])
+    before_calls = len(calls)
+    hidden = before['messages'][0].get('agentContent') or 'replacement-hidden-prompt'
+    # Empty visible edit must never pass via injected conclusion wrapper or hidden agentContent.
+    send(sandbox, target, 'empty_edit', hidden, displayMessage='', truncateAt=0, status=409)
+    after = db.get(target['id'])
+    assert after == before
+    assert 'pendingTurnId' not in after
+    assert len(calls) == before_calls
+    # Also verify Hermes transaction rollback leaves no hermes_sessions or pendingTurnId behind.
+    with pytest.raises(web.ConversationConflict):
+        db.begin(
+            target['id'], after['revision'], 'hermes_empty_edit',
+            dict(role='user', content='', agentContent=hidden), '', truncate_at=0, hermes=True,
+        )
+    assert db.get(target['id']) == before
+    with db.transaction() as conn:
+        assert conn.execute('SELECT 1 FROM hermes_sessions WHERE conversation=?', (target['id'],)).fetchone() is None
