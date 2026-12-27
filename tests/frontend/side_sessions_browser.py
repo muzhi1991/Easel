@@ -39,7 +39,7 @@ def check(browser, url, db, width):
     blank = 'shared_blank'
     db.create(dict(id=blank, title='Waiting', created=2))
     removed = db.derive(blank, 1, revision=1)['id']
-    db.enqueue_injection(blank, 1, removed, 'retained', side_revision=1)
+    db.enqueue_injection(blank, 2, removed, 'retained', side_revision=1)
     db.delete(removed, 1)
     details, held, posts, replays, slow = [], [], [], [], []
     fail = False
@@ -129,7 +129,7 @@ def check(browser, url, db, width):
             tx.oncomplete = () => { r.result.close(); resolve(); };
           };
         })""", main)
-        db.enqueue_injection(main, 1, side, 'Other device', side_revision=3)
+        db.enqueue_injection(main, 2, side, 'Other device', side_revision=3)
         fail = True
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         page.get_by_text('重试加载消息', exact=True).click()
@@ -242,6 +242,8 @@ def check_account_and_history(browser, url, root):
                EASEL_DIRECT_API_BASE_URL='http://localhost:50288/v1',
                EASEL_DIRECT_API_MODEL='example', EASEL_DIRECT_API_KEY='example')
     calls, delayed, requests = [], [], []
+    held_lists, held_uploads = [], []
+    delay_lists = delay_uploads = False
     real_client = httpx.AsyncClient
 
     def model(request):
@@ -255,7 +257,7 @@ def check_account_and_history(browser, url, root):
     context = browser.new_context(viewport=dict(width=1440, height=900), service_workers='block')
     context.add_init_script("""localStorage.setItem('easel_onboarding_seen','1');
       localStorage.setItem('easel_sessions', JSON.stringify([{id:'old', title:'Old side', created:1,
-        parentSessionId:'local', pendingInjections:[{text:'pending'}],
+        parentSessionId:'local', pendingTurnId:'abandoned-job', pendingInjections:[{text:'pending'}],
         messages:[{role:'user', content:'view only', agentContent:'hidden'}]}]))""")
     page = context.new_page()
     page.set_default_timeout(6000)
@@ -273,13 +275,24 @@ def check_account_and_history(browser, url, root):
         elif path == '/api/upload/limits':
             route.fulfill(json=dict(max_mb=50))
         elif path == '/api/upload':
-            route.fulfill(json=dict(ok=True, files=[dict(name='note.txt', path='test/note.txt', id='note')]))
+            uploaded = client.post(path, content=request.post_data_buffer,
+                                   headers={'Content-Type': request.headers['content-type']})
+            assert uploaded.status_code == 200, uploaded.text
+            if delay_uploads:
+                held_uploads.append((route, uploaded.json()))
+            else:
+                route.fulfill(json=uploaded.json())
         elif path.startswith('/api/conversations') or path in ('/api/chat/stream', '/api/personas'):
             requests.append(request.url)
             r = client.request(request.method, path + '?' + parsed.query, content=request.post_data,
                                headers={'Content-Type': 'application/json'})
+            if request.method == 'PATCH' and r.status_code == 409:
+                route.fulfill(status=409, json=r.json())
+                return
             assert r.status_code == 200, r.text
-            if path.endswith('/derive'):
+            if path == '/api/conversations' and request.method == 'GET' and delay_lists:
+                held_lists.append((route, r.json()))
+            elif path.endswith('/derive') and request.frame.page == page:
                 delayed.append((route, r.json()))
             else:
                 route.fulfill(content_type=r.headers['content-type'], body=r.content)
@@ -309,13 +322,14 @@ def check_account_and_history(browser, url, root):
         page.get_by_text('view only', exact=True).wait_for()
         page.get_by_text('旧版本地旁路记录', exact=False).wait_for()
         expect(page.locator('.chat-input,.chat-injection-send,.chat-injection-x')).to_have_count(0)
+        expect(page.locator('.session-item.active .session-act')).to_have_count(0)
         assert not calls
         page.locator('.session-item-title', has_text='Paged').click()
         page.get_by_role('button', name='加载更早消息').click()
         page.get_by_text('message 0', exact=True).wait_for()
-        db.begin(long, 1, 'extra', dict(role='user', content='additional question'), '')
+        db.begin(long, 2, 'extra', dict(role='user', content='additional question'), '')
         db.finish(long, 'extra', dict(role='assistant', content='additional answer'))
-        db.enqueue_injection(long, 3, child['id'], 'new conclusion', side_revision=1)
+        db.enqueue_injection(long, 4, child['id'], 'new conclusion', side_revision=1)
         page.evaluate("window.dispatchEvent(new Event('focus'))")
         page.get_by_text('additional answer', exact=True).wait_for()
         expect(page.locator('[data-message-index]')).to_have_count(102)
@@ -374,8 +388,103 @@ def check_account_and_history(browser, url, root):
         expect(page.locator('.persona-control .proto-label')).to_have_text('Alice')
         expect(page.locator('.chat-input')).to_have_value('')
         assert page.evaluate(probe) is True
+
+        # A second window commits a derivation while A still sees a mutable blank.
+        blank = 'shared_stale'
+        db.create(dict(id=blank, title='Stale Alice', created=3, persona='Alice'))
+        db.create(dict(id='shared_ready', title='List ready', created=4, persona='Alice',
+                       messages=[dict(role='assistant', content='loaded')]), importing=True)
+        page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.locator('.session-item-title', has_text='List ready').wait_for()
+        page.evaluate("location.hash = '#/chat/shared_stale'")
+        expect(active).to_contain_text('Stale Alice')
+        other = context.new_page()
+        other.route('**/other', lambda route: route.fulfill(content_type='text/html', body='other window'))
+        other.route('**/api/**', api)
+        other.goto(url + 'other')
+        delay_lists = True
+        change = other.evaluate("""async () => (await fetch('/api/conversations/shared_stale/derive',
+            {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:1,turns:5})})).json()""")
+        assert change['parent']['revision'] == 2
+        page.locator('.persona-control button').click()
+        with page.expect_response('**/api/conversations/shared_stale') as conflict:
+            page.get_by_role('option', name='Bob', exact=True).click()
+        assert conflict.value.status == 409
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Alice')
+        delay_lists = False
+        for pending, rows in held_lists:
+            pending.fulfill(json=rows)
+        held_lists.clear()
+        with page.expect_response('**/api/conversations'):
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+        expect(active.locator('.session-side-count')).to_have_text('1')
+        page.get_by_text('画像切换失败', exact=False).wait_for()
+        selected = page.locator('.persona-control .proto-label').inner_text()
+        page.locator('.chat-input').fill('check account after conflict')
+        page.get_by_title('发送', exact=True).click()
+        page.get_by_text('model result', exact=True).wait_for()
+        assert calls[-1] == selected == db.get(blank)['persona'] == 'Alice'
+        assert len(calls) == 2 and len(db.get(blank)['messages']) == 2
+        page.get_by_label('关闭画像提示').click()
+        other.close()
+
+        # Switching away during an upload must leave the draft with its owner.
+        page.locator('.new-chat-btn').click()
+        get_id = "sessionStorage.getItem('easel_tab_session')"
+        alice = page.evaluate(get_id)
+        delay_uploads = True
+        with page.expect_request('**/api/upload'):
+            page.locator('input[type=file]').set_input_files(dict(name='alice.txt', mimeType='text/plain', buffer=b'a'))
+        page.get_by_text('上传中…', exact=True).wait_for()
+        choose('Bob')
+        assert page.evaluate(get_id) != alice and page.evaluate(probe) is False
+        page.get_by_text('显示所有画像对话', exact=True).click()
+        alice_row = page.locator('.session-item:not(.active):not(:has(.session-toggle))', has_text='New Chat').filter(has_text='Alice')
+        expect(alice_row).to_have_count(1)
+        upload, data = held_uploads.pop()
+        assert data['files'][0]['path'].startswith('_inbox/' + web._attachment_scope(alice.removeprefix('shared_')) + '/')
+        with page.expect_response('**/api/upload'):
+            upload.fulfill(json=data)
+        delay_uploads = False
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        alice_row.click()
+        expect(page.locator('.attach-chip')).to_contain_text('alice.txt')
+        assert page.evaluate(get_id) == alice
+        expect(page.locator('.persona-control .proto-label')).to_have_text('Alice')
+        page.locator('.attach-x').click()
+        assert page.evaluate(probe) is True
+
+        # The pending GET knows the blank's ID in React but not on the server.
+        delay_lists = True
+        with page.expect_request('**/api/conversations'):
+            page.evaluate("window.dispatchEvent(new Event('focus'))")
+        page.locator('.chat-input').fill('keep through stale list')
+        page.locator('input[type=file]').set_input_files(dict(name='note.txt', mimeType='text/plain', buffer=b'n'))
+        page.locator('.attach-chip').wait_for()
+        page.locator('.chat-side-icon').click()
+        with page.expect_request('**/derive'):
+            page.locator('.ssp-new').click()
+            page.get_by_text('5 轮', exact=True).click()
+        pending, result = delayed.pop()
+        assert result['parent']['id'] == alice and result['parent']['revision'] == 1
+        pending.fulfill(json=result)
+        page.locator('.ssp .chat-input').wait_for()
+        page.locator('.ssp-x').click()
+        assert held_lists
+        for pending, rows in held_lists:
+            assert all(row['id'] != alice for row in rows)
+            with page.expect_response('**/api/conversations'):
+                pending.fulfill(json=rows)
+        held_lists.clear()
+        page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+        expect(active.locator('.session-side-count')).to_have_text('1')
+        assert page.evaluate(get_id) == alice
+        expect(page.locator('.chat-input')).to_have_value('keep through stale list')
+        expect(page.locator('.attach-chip')).to_contain_text('note.txt')
+        assert page.evaluate(probe) is False
+        delay_lists = False
     context.close()
-    print('FastAPI persona race / legacy read-only / drafts / incremental history PASS')
+    print('FastAPI persona races / stale list / upload ownership / legacy read-only / drafts / incremental history PASS')
 
 
 if __name__ == '__main__':

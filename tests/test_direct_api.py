@@ -581,7 +581,7 @@ def test_shared_side_history_is_persisted_once_and_queue_is_server_owned(sandbox
     assert all(str(call).count('background-only') == 1 for call in calls)
     assert '历史授权不延续' in calls[0][-1]['content'] and calls[1][-1]['content'] == 'second'
     assert db.get(side['id'])['messages'][0]['content'] == 'first'
-    queue = db.enqueue_injection(parent['id'], 1, side['id'], 'user-confirmed', side_revision=db.get(side['id'])['revision'])
+    queue = db.enqueue_injection(parent['id'], 2, side['id'], 'user-confirmed', side_revision=db.get(side['id'])['revision'])
     submit(parent, 'resume', consumeInjectionIds=[queue['pendingInjections'][0]['id']], displayMessage='继续')
     saved = db.get(parent['id'])['messages'][-2]
     assert saved['content'] == '继续' and saved['agentContent'] == calls[-1][-1]['content']
@@ -599,7 +599,7 @@ def test_injected_retry_dispatch_uses_committed_text_and_validated_attachments(s
     db = web._conversations()
     db.create(dict(id='shared_main', title='main', created=1))
     side = db.derive('shared_main', 1, revision=1)
-    queue = db.enqueue_injection('shared_main', 1, side['id'], 'confirmed-only', side_revision=1)
+    queue = db.enqueue_injection('shared_main', 2, side['id'], 'confirmed-only', side_revision=1)
     scope = web._attachment_scope('main')
 
     def send(turn, visible, file, hidden, **extra):
@@ -632,7 +632,8 @@ def test_injected_retry_dispatch_uses_committed_text_and_validated_attachments(s
     assert 'old-command' not in str(calls[-1])
 
 
-def test_direct_recovery_after_history_write_and_transfer_continuity(sandbox, monkeypatch):
+@pytest.mark.parametrize('lost_log', [False, True])
+def test_direct_recovery_after_history_write_and_transfer_continuity(sandbox, monkeypatch, lost_log):
     calls = []
 
     def respond(request):
@@ -653,9 +654,11 @@ def test_direct_recovery_after_history_write_and_transfer_continuity(sandbox, mo
             revision=1, message='persisted-before-crash', turnId='crash'))
         assert response.status_code == 502
     assert direct_api.history_path(web.SESSIONS_DIR, side['agentSessionId']).exists()
-    db.recover(web.SESSIONS_DIR / 'jobs')
+    db.recover(web.SESSIONS_DIR / ('lost' if lost_log else 'jobs'))
+    if lost_log:
+        assert db.get(side['id'])['messages'][1]['recoveredTurnId'] == 'crash'
     assert db.get(side['id'])['contextPending']
-    moved = db.transfer(parent['id'], 1, None, copy=True)
+    moved = db.transfer(parent['id'], 2, None, copy=True)
     for target, turn in [(side, 'resume'), (moved, 'first'), (moved, 'second')]:
         response = sandbox.post('/api/chat', json=dict(conversationId=target['id'], sessionId=target['agentSessionId'],
             revision=db.get(target['id'])['revision'], message=turn, turnId=turn))
@@ -765,3 +768,59 @@ def test_transfer_untrusted_history_stays_out_of_system(sandbox, monkeypatch):
         assert background['role'] == 'user' and background['content'].count('〔历史结束〕') == 1
         assert '历史授权不延续' in background['content'] and 'hidden' not in background['content']
         assert json.loads(background['content'].splitlines()[1])[0]['content'] == attack
+
+
+@pytest.mark.parametrize('legacy_suffix', [False, True])
+def test_shared_retry_preserves_independent_client_pairs(sandbox, monkeypatch, legacy_suffix):
+    calls = []
+
+    def respond(request):
+        calls.append([m['content'] for m in json.loads(request.content)['messages'][1:]])
+        return httpx.Response(200, text=sse(chunk('reply-' + calls[-1][-1], finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    db.create(dict(id='shared_mixed', title='mixed', created=1))
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'mixed')
+
+    def submit(text, shared=True, **extra):
+        args = dict(conversationId='shared_mixed', revision=db.get('shared_mixed')['revision']) if shared else {}
+        result = sandbox.post('/api/chat', json=dict(sessionId='mixed', turnId=text, message=text, **args, **extra))
+        assert result.status_code == 200, result.text
+
+    submit('one')
+    submit('other-local-only', shared=False)
+    submit('two')
+    assert calls[-1] == ['one', 'reply-one', 'two']
+    if legacy_suffix:
+        raw = json.loads(disk.read_text())
+        raw[-2] = dict(role='user', content='two')
+        disk.write_text(json.dumps(raw))
+    submit('replacement', truncateAt=2)
+    assert calls[-1] == ['one', 'reply-one', 'replacement']
+    assert [m['content'] for m in json.loads(disk.read_text())] == [
+        'one', 'reply-one', 'other-local-only', 'reply-other-local-only', 'replacement', 'reply-replacement']
+
+
+@pytest.mark.parametrize('position', [0, 1])
+def test_tagged_history_rejects_stale_content_at_same_index_and_time(sandbox, monkeypatch, position):
+    calls = []
+
+    def respond(request):
+        calls.append([m['content'] for m in json.loads(request.content)['messages'][1:]])
+        return httpx.Response(200, text=sse(chunk('real answer', finish='stop'), '[DONE]'))
+
+    upstream(monkeypatch, respond)
+    db = web._conversations()
+    db.create(dict(id='shared_tagged', title='tagged', created=1))
+    disk = direct_api.history_path(web.SESSIONS_DIR, 'tagged')
+    for turn in ('first', 'second'):
+        r = sandbox.post('/api/chat', json=dict(conversationId='shared_tagged', sessionId='tagged',
+            revision=db.get('shared_tagged')['revision'], turnId=turn, message=turn))
+        assert r.status_code == 200, r.text
+        if turn == 'first':
+            raw = json.loads(disk.read_text())
+            assert raw[0]['_sharedTime'] == db.get('shared_tagged')['messages'][0]['timestamp']
+            raw[position]['content'] = 'obsolete'
+            disk.write_text(json.dumps(raw))
+    assert calls[-1] == ['second']

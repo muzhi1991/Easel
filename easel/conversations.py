@@ -167,6 +167,10 @@ class Conversations:
                 created=now, messages=[], persona=parent.get('persona'), thinking=parent.get('thinking'),
                 parentSessionId=parent_id, derivedAt=now, seedTurns=turns,
                 seedSnapshot=snapshot, contextPending=True))
+            # Derivation locks the parent's persona. Reject pre-derivation
+            # writes even if the parent still has no messages.
+            if new_parent is None:
+                self._put(db, parent)
             return {'side': side, 'parent': self.summary(parent)}
 
     def _injection_parent(self, db, parent_id, revision):
@@ -412,4 +416,5 @@ class Conversations:
             if not finished:
                 text += '\n\n（服务重启，本轮已中断。可以重试上一条消息。）'
             self.finish(data['id'], turn, {'role': 'assistant', 'content': text or '（无输出）',
-                                         'thinking': thinking, 'activity': '\n'.join(activity)}, context_complete=False)
+                                         'thinking': thinking, 'activity': '\n'.join(activity),
+                                         **({} if finished else {'recoveredTurnId': turn})}, context_complete=False)

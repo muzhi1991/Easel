@@ -87,12 +87,12 @@ test('group only visible children, keep orphans and skip the snapshot in editabl
   assert.equal(sideExports.buildBringBackDraft({ ...side, messages: [{role:'assistant', content:'  answer  '}] }), 'answer');
 });
 
-function sender(session, online = true, result = true) {
+function sender(session, online = true, result = true, selectedPersona = '') {
   const calls = [], sessionsRef = { current: [session] };
   const send = runInNewContext(callback('sendUserAndStream'), {
     useCallback: fn => fn, sessionsRef, streamCtl: { current: {} }, streamAcc: { current: {} },
     historyBusy: { current: new Set() }, historyReady: true, historyVerified: true, navigator: { onLine: online },
-    personasLoaded: true, personas: [], ...history,
+    selectedPersona, setPersonaError() {}, personasLoaded: true, personas: [], ...history,
     ensureSharedSession: async s => s, setHistoryError() {}, reportHistoryError(e) { throw e; }, refreshShared() {},
     saveSessions() {}, updateSessionTitle() {}, setSessions() {},
     startStream: async (...args) => { calls.push(args); return result; },
@@ -252,4 +252,46 @@ test('an appended page ahead of the summary clears the finished turn and carries
   assert.equal(merged.pendingTurnId, undefined);
   assert.equal(merged.pendingInjections[0].id, 'one');
   assert.equal(merged.messages.length, 2);
+});
+
+
+test('shared sends fail closed if the selected account differs from the bound persona', async () => {
+  const { send, calls } = sender(parent, true, true, 'Bob');
+  assert.equal(await send(parent.id, 'do not dispatch'), false);
+  assert.deepEqual(calls, []);
+});
+
+test('legacy side actions do not open dialogs or touch storage, history or remote sessions', async () => {
+  const record = { id: 'old', parentSessionId: 'old-main', sessionKey: 'remote', messages: [] };
+  for (const name of ['handleSessionArchive', 'handleSessionDelete', 'handleSessionRename', 'handleTransfer']) {
+    const fail = () => assert.fail(name);
+    const action = runInNewContext(callback(name), {
+      ...history, sessionsRef: { current: [record] }, activeSessionId: record.id, selectedPersona: '',
+      useCallback: fn => fn, window: {confirm: fail}, setRenameTarget: fail, setTransferTarget: fail,
+      setSessions: fail, updateShared: fail, clearStream: fail, refreshShared: fail, reportHistoryError: fail,
+      deleteRemoteSession: fail, saveSessions: fail,
+    });
+    await action(record.id, true);
+  }
+});
+
+test('a late list cannot supersede a newer list in React or the summary cache', async () => {
+  const api = {}, saved = [], pending = [];
+  runInNewContext(compile(read('lib/sharedSessions.ts')), {
+    exports: api, window: { location: { pathname: '/' } },
+    require: id => id === './sessionHistory' ? history : {
+      readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
+    },
+    fetch: () => new Promise(resolve => pending.push(rows => resolve({ok: true, json: async () => rows}))),
+  });
+  const old = api.loadSharedSessions();
+  await new Promise(resolve => setImmediate(resolve));
+  const latest = api.loadSharedSessions();
+  await new Promise(resolve => setImmediate(resolve));
+  pending[1]([parent]);
+  assert.equal((await latest)[0].id, parent.id);
+  pending[0]([]);
+  assert.equal(await old, null);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][0].id, parent.id);
 });

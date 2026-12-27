@@ -13,6 +13,9 @@ async function request<T>(path = '', method = 'GET', body?: unknown): Promise<T>
     const error = await response.json().catch(() => ({}));
     throw Object.assign(new Error(typeof error.detail === 'string' ? error.detail : `会话保存失败 (${response.status})`), { status: response.status });
   }
+  // A successful write invalidates every earlier list, including one whose
+  // IndexedDB work is still pending. Never apply it to React afterwards.
+  if (method !== 'GET' && !path.endsWith('/suggest-title')) listSequence++;
   return response.json() as Promise<T>;
 }
 const summarySession = (summary: Omit<ChatSession, 'messages'>): ChatSession => ({ ...summary, messages: [],
@@ -20,10 +23,17 @@ const summarySession = (summary: Omit<ChatSession, 'messages'>): ChatSession => 
 let listSequence = 0;
 export const loadSharedSessions = async () => {
   const sequence = ++listSequence;
-  const known = readCachedSummaries();
-  const summaries = (await request<Omit<ChatSession, 'messages'>[]>()).map(summarySession);
-  if (sequence === listSequence) await cacheSummaries(summaries, true, new Set((await known).map(s => s.id)));
-  return summaries;
+  const known = await readCachedSummaries();
+  if (sequence !== listSequence) return null;
+  try {
+    const summaries = (await request<Omit<ChatSession, 'messages'>[]>()).map(summarySession);
+    if (sequence !== listSequence) return null;
+    await cacheSummaries(summaries, true, new Map(known.map(s => [s.id, s.revision])));
+    return sequence === listSequence ? summaries : null;
+  } catch (error) {
+    if (sequence === listSequence) throw error;
+    return null;
+  }
 };
 export const getSharedSession = async (id: string, options: { before?: number; after?: number; epoch?: number } = {}) => {
   const query = new URLSearchParams({ limit: '50' });

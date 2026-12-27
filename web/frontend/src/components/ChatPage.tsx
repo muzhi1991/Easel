@@ -19,6 +19,8 @@ export interface ChatDraft {
 
 interface ChatPageProps {
   draft?: ChatDraft;
+  uploading: boolean;
+  onUploadChange: (delta: 1 | -1) => void;
   updateDraft: (update: (draft: ChatDraft) => ChatDraft) => void;
   sideCount?: number;
   onOpenSidePanel?: () => void;
@@ -59,7 +61,7 @@ function greeting(): string {
   return `${g}，想创作点什么？`;
 }
 
-export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
+export default function ChatPage({ draft, updateDraft, uploading, onUploadChange, sideCount, onOpenSidePanel, onReturnToParent, onRemoveInjection, apiDirect, session, stream, historyLoading = false, readOnly: offline = false, historyError, onLoadHistory, onThinkingChange, onSend, onStop, onRename, onResend, onQuestionAnswered, onQuestionClosed }: ChatPageProps) {
   const legacySide = isLegacySide(session);
   const readOnly = offline || legacySide;
   const input = draft?.text ?? '';
@@ -68,7 +70,6 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
   const setAttachments = (change: (files: UploadedFile[]) => UploadedFile[]) =>
     updateDraft(d => ({ ...d, files: change(d.files) }));
   const [submitting, setSubmitting] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [maxMb, setMaxMb] = useState(50);
   const messagesRef = useRef<HTMLDivElement>(null);
@@ -105,25 +106,25 @@ export default function ChatPage({ draft, updateDraft, sideCount, onOpenSidePane
 
     if (big.length) {
       // 超限：不走上传通道，复制进收件箱后作为普通附件（界面零新增元素）
-      setUploading(true);
+      onUploadChange(1);
       try {
         const saved = await adoptOversize(big, session.id);
         setAttachments((a) => [...a, ...saved]);
       } catch (err) {
         alert((err as Error).message || '超限文件处理失败');
       } finally {
-        setUploading(false);
+        onUploadChange(-1);
       }
     }
     if (!small.length) return;
-    setUploading(true);
+    onUploadChange(1);
     try {
       const saved = await uploadFiles(small, session.id);
       setAttachments((a) => [...a, ...saved]);
     } catch (err) {
       alert((err as Error).message || '上传失败');
     } finally {
-      setUploading(false);
+      onUploadChange(-1);
     }
   };
   const onDrop = (e: React.DragEvent) => {

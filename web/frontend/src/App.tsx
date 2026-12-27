@@ -83,6 +83,7 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [historyError, setHistoryError] = useState('');
+  const [personaError, setPersonaError] = useState('');
   const [historyReady, setHistoryReady] = useState(false);
   const [historyVerified, setHistoryVerified] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
@@ -131,33 +132,6 @@ export default function App() {
 
   // Active selection remains tab-local; history itself is loaded from the service.
   const TAB_SESSION_KEY = 'easel_tab_session';
-  useEffect(() => {
-    let cancelled = false;
-    const initialize = async () => {
-      const cached = await readCachedSummaries();
-      if (cancelled) return;
-      if (cached.length) {
-        setSessions(prev => prev.some(s => s.source === 'server' && s.revision) ? prev : [...cached, ...loadSessions()]);
-        setHistoryReady(true);
-      }
-      try {
-        const shared = await loadSharedSessions();
-        if (cancelled) return;
-        setSessions(prev => {
-          const byId = new Map(prev.map(s => [s.id, s]));
-          return [...shared.map(s => mergeSessionSummary(byId.get(s.id), s)), ...loadSessions()];
-        });
-        setHistoryVerified(true);
-        setHistoryReady(true);
-        setHistoryError('');
-      } catch (error) { if (!cancelled) reportHistoryError(error); }
-    };
-    void initialize();
-    const retry = () => { if (!cancelled) void initialize(); };
-    window.addEventListener('easel-retry-history', retry);
-    return () => { cancelled = true; window.removeEventListener('easel-retry-history', retry); };
-  }, [reportHistoryError]);
-
   useEffect(() => {
     if (!historyReady || activeSessionId) return;
     const last = sessionStorage.getItem(TAB_SESSION_KEY) || loadActiveId();
@@ -252,7 +226,13 @@ export default function App() {
     setDrafts(prev => Object.keys(prev).every(id => live.has(id)) ? prev :
       Object.fromEntries(Object.entries(prev).filter(([id]) => live.has(id))));
   }, [sessions]);
-  const draftSessionIds = new Set(Object.keys(drafts));
+  const [uploadingSessions, setUploadingSessions] = useState<Record<string, number>>({});
+  const changeUploads = (id: string, delta: 1 | -1) => setUploadingSessions(prev => {
+    const next = { ...prev, [id]: (prev[id] || 0) + delta };
+    if (!next[id]) delete next[id];
+    return next;
+  });
+  const draftSessionIds = new Set([...Object.keys(drafts), ...Object.keys(uploadingSessions)]);
   const panelVersion = useRef(0);
   const selectSide = (id: string | null) => { panelVersion.current++; setPanelSideId(id); };
   const [panelParentId, setPanelParentId] = useState<string | null>(null);
@@ -265,11 +245,12 @@ export default function App() {
 
   // Other pages may choose a different persona for their next task. Returning to
   // a conversation restores its binding, including general mode (no persona).
+  const boundPersona = activeSession ? activeSession.persona || '' : null;
   useEffect(() => {
-    if (currentPage === 'chat' && activeSession) {
-      setSelectedPersona(activeSession.persona || '');
+    if (currentPage === 'chat' && activeSessionId && boundPersona !== null) {
+      setSelectedPersona(boundPersona);
     }
-  }, [currentPage, activeSession?.id, activeSession?.persona]);
+  }, [currentPage, activeSessionId, boundPersona]);
 
   // 最新 sessions 的 ref，供回调里读取而不必进依赖数组（避免闭包过期/频繁重建）
   const sessionsRef = useRef(sessions);
@@ -292,18 +273,20 @@ export default function App() {
   const messageRequests = useRef(new Set<string>());
   const [messageLoading, setMessageLoading] = useState<Record<string, boolean>>({});
   const [messageErrors, setMessageErrors] = useState<Record<string, string>>({});
-  const refreshShared = useCallback(async (forceId?: string) => {
-    const knownIds = new Set(sessionsRef.current.map((s) => s.id));
+  const refreshShared = useCallback(async (forceId?: string, initial?: ChatSession[]) => {
+    // Absence proves deletion only for an unchanged, already persisted revision.
+    const known = new Map((initial ?? sessionsRef.current)
+      .filter(s => s.source === 'server' && s.revision).map(s => [s.id, s.revision]));
     const incoming = await loadSharedSessions();
+    if (!incoming) return;
     setHistoryVerified(true);
     setHistoryError('');
     setSessions((prev) => {
       const previous = new Map(prev.map((item) => [item.id, item]));
       const shared = incoming.map((item) => mergeSessionSummary(previous.get(item.id), item));
-      const byId = new Map(shared.map((item) => [item.id, item]));
+      const listed = new Set(shared.map(item => item.id));
       const retained = prev.filter((item) => item.source === 'server' && (
-        (!byId.has(item.id) && (!item.revision || !knownIds.has(item.id))) ||
-        (byId.has(item.id) && (item.revision || 0) > (byId.get(item.id)?.revision || 0)) ||
+        (!listed.has(item.id) && (!item.revision || known.get(item.id) !== item.revision)) ||
         (item.id !== forceId && historyBusy.current.has(item.id)) ||
         (item.id !== forceId && !!streamCtl.current[item.id])
       ));
@@ -311,6 +294,26 @@ export default function App() {
       return [...retained, ...shared.filter((item) => !keep.has(item.id)), ...loadSessions()];
     });
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const initialize = async () => {
+      const cached = await readCachedSummaries();
+      if (cancelled) return;
+      if (cached.length) {
+        setSessions(prev => prev.some(s => s.source === 'server' && s.revision) ? prev : [...cached, ...loadSessions()]);
+        setHistoryReady(true);
+      }
+      try {
+        await refreshShared(undefined, cached);
+        if (!cancelled) setHistoryReady(true);
+      } catch (error) { if (!cancelled) reportHistoryError(error); }
+    };
+    void initialize();
+    const retry = () => { if (!cancelled) void initialize(); };
+    window.addEventListener('easel-retry-history', retry);
+    return () => { cancelled = true; window.removeEventListener('easel-retry-history', retry); };
+  }, [refreshShared, reportHistoryError]);
 
   useEffect(() => {
     if (!historyReady) return;
@@ -417,7 +420,10 @@ export default function App() {
       setSessions((prev) => prev.map((item) => item.id === id ? mergeSessionSummary(item, saved) : item));
       setHistoryError('');
     } catch (error) {
-      reportHistoryError(error);
+      if (Object.hasOwn(changes, 'persona')) {
+        setHistoryVerified(false);
+        setPersonaError('画像切换失败，请核对当前画像。' + (error as Error).message);
+      } else reportHistoryError(error);
     } finally {
       historyBusy.current.delete(id);
       void refreshShared().catch(reportHistoryError);
@@ -425,7 +431,7 @@ export default function App() {
   }, [refreshShared, reportHistoryError]);
 
   const handleImportLocal = async () => {
-    if (Object.keys(streamCtl.current).length || historyBusy.current.size || sessionsRef.current.some((s) => s.pendingTurnId)) {
+    if (Object.keys(streamCtl.current).length || historyBusy.current.size || sessionsRef.current.some((s) => s.pendingTurnId && !isLegacySide(s))) {
       setHistoryError('请先等待当前对话完成，再迁移本浏览器的旧记录。');
       return;
     }
@@ -797,6 +803,10 @@ export default function App() {
       setHistoryError('原画像已不存在。请先将会话复制到目标画像，以使用对应的发布账号。');
       return false;
     }
+    if (cur.source === 'server' && (cur.persona || '') !== selectedPersona) {
+      setPersonaError('当前会话与所选画像不一致，请刷新会话或重新选择画像后再发送。');
+      return false;
+    }
     historyBusy.current.add(sessionId);
     try {
       if (cur.source === 'server') cur = await ensureSharedSession(cur);
@@ -829,7 +839,7 @@ export default function App() {
       void refreshShared().catch(reportHistoryError);
       return false;
     } finally { historyBusy.current.delete(sessionId); }
-  }, [historyReady, historyVerified, startStream, reportHistoryError, refreshShared, personasLoaded, personas]);
+  }, [historyReady, historyVerified, startStream, reportHistoryError, refreshShared, personasLoaded, personas, selectedPersona]);
 
   const handleSendMessage = useCallback((sessionId: string, displayText: string, attachments?: UploadedFile[]) => {
     return sendUserAndStream(sessionId, displayText, attachments);
@@ -862,8 +872,10 @@ export default function App() {
     const pending = finalizers.current.get(sessionId);
     if (pending) { pending.finish(); return; }
     const current = sessionsRef.current.find((s) => s.id === sessionId);
-    const expectedTurn = streamAcc.current[sessionId]?.turnId || current?.pendingTurnId;
-    if (current?.source === 'server') {
+    const expectedTurn = streamAcc.current[sessionId]?.turnId || finishingStreams.current.get(sessionId) || current?.pendingTurnId;
+    if (!current || isLegacySide(current)) return;
+    if (current.source === 'server') {
+      if (!expectedTurn) return;
       const controller = streamCtl.current[sessionId];
       if (controller?.signal.aborted) return;
       controller?.abort();
@@ -906,6 +918,10 @@ export default function App() {
     session: ChatSession; messageIndex?: number; artifactTitle?: string;
   } | null>(null);
   const [transferTarget, setTransferTarget] = useState<ChatSession | null>(null);
+  const handleTransfer = (id: string) => {
+    const target = sessionsRef.current.find(s => s.id === id);
+    if (target && !isLegacySide(target)) setTransferTarget(target);
+  };
   const transferSession = async (persona: string, copy: boolean) => {
     if (!transferTarget) return;
     if (transferTarget.source !== 'server') throw new Error('请先点击「迁移本浏览器旧对话」，再复制或移动');
@@ -917,7 +933,7 @@ export default function App() {
   };
   const handleSessionRename = (id: string, messageIndex?: number, artifactTitle?: string) => {
     const session = sessionsRef.current.find(s => s.id === id);
-    if (session) setRenameTarget({ session, messageIndex, artifactTitle });
+    if (session && !isLegacySide(session)) setRenameTarget({ session, messageIndex, artifactTitle });
   };
   const saveSessionName = async (title: string) => {
     if (!renameTarget) return;
@@ -936,7 +952,9 @@ export default function App() {
   };
 
   const handleSessionArchive = useCallback((id: string, archived: boolean) => {
-    if (sessionsRef.current.find((s) => s.id === id)?.source === 'server') { void updateShared(id, { archived }); return; }
+    const target = sessionsRef.current.find(s => s.id === id);
+    if (!target || isLegacySide(target)) return;
+    if (target.source === 'server') { void updateShared(id, { archived }); return; }
     setSessions((prev) => {
       const next = prev.map((s) => (s.id === id ? { ...s, archived } : s));
       saveSessions(next);
@@ -1010,10 +1028,9 @@ export default function App() {
   }, [notificationSession, historyReady, historyVerified, sessions, activeSessionId, handleSessionSelect]);
 
   const handleSessionDelete = useCallback(async (id: string) => {
-    if (!window.confirm('确定删除这条对话？')) return;
-
     const target = sessionsRef.current.find((s) => s.id === id);
-    if (target?.source === 'server') {
+    if (!target || isLegacySide(target) || !window.confirm('确定删除这条对话？')) return;
+    if (target.source === 'server') {
       if (historyBusy.current.has(id)) return;
       historyBusy.current.add(id);
       try {
@@ -1158,6 +1175,7 @@ export default function App() {
       apiDirect={apiDirect}
       key={session.id}
       session={session}
+      uploading={!!uploadingSessions[session.id]} onUploadChange={delta => changeUploads(session.id, delta)}
       draft={drafts[session.id]} updateDraft={update => updateDraft(session.id, update)}
       sideCount={sides.length}
       onOpenSidePanel={session.source === 'server' && !session.parentSessionId
@@ -1260,14 +1278,16 @@ export default function App() {
   };
 
   const handlePersonaChange = useCallback((persona: string) => {
-    setSelectedPersona(persona);
-    if (currentPage !== 'chat') return;
+    setPersonaError('');
+    if (currentPage !== 'chat') { setSelectedPersona(persona); return; }
     const cur = sessionsRef.current.find((s) => s.id === activeSessionId);
     if (cur && (cur.persona || '') === persona) return;
-    if (cur && !historyBusy.current.has(cur.id) && !drafts[cur.id] && !isLegacySide(cur)
+    if (cur && !historyBusy.current.has(cur.id) && !drafts[cur.id] && !uploadingSessions[cur.id] && !isLegacySide(cur)
       && !cur.parentSessionId && !sessionsRef.current.some(s => s.parentSessionId === cur.id)
       && !cur.pendingInjectionCount && (cur.messageCount ?? cur.messages.length) === 0) {
+      // The active-session effect selects the new persona only after PATCH succeeds.
       if (cur.source === 'server' && cur.revision) { void updateShared(cur.id, { persona: persona || undefined }); return; }
+      setSelectedPersona(persona);
       setSessions((prev) => {
         const updated = prev.map((s) =>
           s.id === activeSessionId ? { ...s, persona: persona || undefined } : s);
@@ -1276,6 +1296,7 @@ export default function App() {
       });
       return;
     }
+    setSelectedPersona(persona);
     const newSession = createSession(persona || undefined);
     setSessions((prev) => {
       const updated = [newSession, ...prev];
@@ -1283,7 +1304,7 @@ export default function App() {
       return updated;
     });
     setActiveSessionId(newSession.id);
-  }, [activeSessionId, currentPage, updateShared, drafts]);
+  }, [activeSessionId, currentPage, updateShared, drafts, uploadingSessions]);
 
   return (
     <>
@@ -1310,7 +1331,7 @@ export default function App() {
         onSessionDelete={handleSessionDelete}
         onSessionRename={handleSessionRename}
         onSessionArchive={handleSessionArchive}
-        onTransfer={id => setTransferTarget(sessionsRef.current.find(s => s.id === id) || null)}
+        onTransfer={handleTransfer}
         onNewChat={() => { handleNewChat(); close(); }}
         gatewayStatus={gatewayStatus}
         apiDirect={apiDirect}
@@ -1321,13 +1342,18 @@ export default function App() {
         {(['trends', 'ideas', 'calendar', 'publish', 'breakdown'] as Page[]).includes(currentPage) && (
           <SubNav current={currentPage} onNavigate={setCurrentPage} />
         )}
-        <PwaNotice busy={Object.keys(streams).length > 0 || sessions.some(s => !!s.pendingTurnId)}
+        <PwaNotice busy={Object.keys(streams).length > 0 || Object.keys(uploadingSessions).length > 0 ||
+          sessions.some(s => !!s.pendingTurnId && !isLegacySide(s))}
           hasSavedDraft={sessions.some(s => {
             const d = drafts[s.id];
             return !!(d?.text.trim() || d?.files.length || d?.conclusion?.text.trim() || d?.bringing);
           })} />
         {(!online || !historyVerified) && historyReady && <div className="history-notice" role="status">
           {!online ? '当前离线，可阅读已缓存的对话。联网后自动同步。' : '正在核对服务端记录，当前显示本地缓存。'}
+        </div>}
+        {personaError && <div className="history-notice" role="alert">
+          <span>{personaError}</span>
+          <button className="btn btn-sm" onClick={() => setPersonaError('')} aria-label="关闭画像提示">×</button>
         </div>}
         {historyError && online && <div className="history-notice" role="alert">
           <span>{historyError}</span>

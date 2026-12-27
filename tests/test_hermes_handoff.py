@@ -301,7 +301,7 @@ def test_side_registration_and_history_rebuild(legacy, tmp_path):
 
 def test_retry_rebuilds_prior_confirmed_conclusions_only(legacy, tmp_path):
     side = legacy.derive('shared_first', 1, revision=1)
-    queue = legacy.enqueue_injection('shared_first', 1, side['id'], 'confirmed-finding', side_revision=1)
+    queue = legacy.enqueue_injection('shared_first', 2, side['id'], 'confirmed-finding', side_revision=1)
     prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
     for turn, retry in [('first', None), ('second', None), ('retry', 4)]:
         revision = legacy.get('shared_first')['revision']

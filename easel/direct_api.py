@@ -88,55 +88,72 @@ def _save_history(path, history):
     temporary.replace(path)
 
 
-def _shared_history(history, messages, seed, legacy_attachments, retry):
-    """Select verified exchanges for dispatch, leaving unmatched legacy data intact.
+def _direct_prompt(row):
+    text = (row.get('agentContent') or row['content']).strip()
+    return '请分析这些附件' if not text and row.get('attachments') else text
 
-    SQLite includes failed turns, while older API files can contain superseded
-    attempts. Match both halves in order, without advancing on a stale answer.
+
+def _shared_history(history, messages, seed, legacy_attachments, retry_messages):
+    """Reconcile the wire prefix and disk independently against committed turns.
+
+    On retry we still have the SQLite transcript from before begin() truncated
+    it. Only its verified suffix is replaced. Unrelated client exchanges stay
+    on disk but never become part of a shared model request.
     """
-    previous = messages[:-1]  # begin() has already applied any explicit truncation
+    cutoff = len(messages) - 1
+    previous = messages[:-1] if retry_messages is None else retry_messages
     candidates = {}
-    if any('_sharedTime' not in user or '_sharedIndex' not in user for user in history[::2]):
+    if any('_sharedTime' not in row or '_sharedIndex' not in row for row in history[::2]):
+        # An independent client may have repeated the exact same exchange.
+        # Never let it claim a position already identified by a tagged pair.
+        tagged_positions = {row['_sharedIndex'] for row in history[::2]
+                            if type(row.get('_sharedIndex')) is int and '_sharedTime' in row}
         for i, row in enumerate(previous[:-1]):
-            if row['role'] == 'user' and previous[i + 1]['role'] == 'assistant':
-                text = (row.get('agentContent') or row['content']).strip()
-                if not text and row.get('attachments'):
-                    text = '请分析这些附件'
-                candidates.setdefault((text, previous[i + 1]['content']), []).append(i)
+            if i not in tagged_positions and row['role'] == 'user' and previous[i + 1]['role'] == 'assistant':
+                candidates.setdefault((_direct_prompt(row), previous[i + 1]['content']), []).append(i)
 
-    # Walk newest first so an abandoned answer cannot claim a later, identical
-    # exchange. Only the API wire view excludes unconfirmed legacy pairs.
     selected, persisted = [], []
     cursor = len(previous)
     for pos in range(len(history) - 2, -1, -2):
         user, answer = history[pos:pos + 2]
-        if '_sharedIndex' in user and '_sharedTime' in user:
+        payload = user['content']
+        text = payload[0]['text'] if isinstance(payload, list) else payload
+        parts = payload[1:] if isinstance(payload, list) else []
+        key = (text.removeprefix(seed), answer['content'])
+        matches = candidates.get(key, ())
+        tagged = '_sharedIndex' in user and '_sharedTime' in user
+        if tagged:
             index = user['_sharedIndex']
             if (type(index) is not int or index < 0 or index + 1 >= cursor
                     or previous[index]['role'] != 'user' or previous[index + 1]['role'] != 'assistant'
                     or user['_sharedTime'] != previous[index].get('timestamp')):
                 continue
-        else:
-            payload = user['content']
-            text = payload[0]['text'] if isinstance(payload, list) else payload
-            parts = payload[1:] if isinstance(payload, list) else []
-            key = (text.removeprefix(seed), answer['content'])
-            for index in reversed(candidates.get(key, [])):
-                if index + 1 >= cursor:
-                    continue
-                row = previous[index]
-                if not row.get('attachments') and not parts:
-                    break
-                if parts and row.get('attachments') and legacy_attachments and legacy_attachments(row) == parts:
-                    break
-            else:
-                if not retry:
-                    persisted.extend((answer, user))
+            # A crash between the API rename and SQLite finish may leave
+            # only a partial answer. Require the exact recovered turn ID.
+            reply = previous[index + 1]
+            recovered = reply.get('recoveredTurnId')
+            if key[0] != _direct_prompt(previous[index]) or (
+                    key[1] != reply['content'] and not (recovered and recovered == user.get('_sharedTurn'))):
                 continue
-            user = {**user, '_sharedIndex': index, '_sharedTime': previous[index].get('timestamp')}
+            matches = (index,)
+        for index in reversed(matches):
+            if index + 1 >= cursor:
+                continue
+            row = previous[index]
+            if not row.get('attachments') and not parts:
+                break
+            if parts and row.get('attachments') and legacy_attachments and legacy_attachments(row) == parts:
+                break
+        else:
+            if not tagged:
+                persisted.extend((answer, user))
+            continue
+        cursor = index
+        if index >= cutoff:
+            continue
+        user = {**user, '_sharedIndex': index, '_sharedTime': previous[index].get('timestamp')}
         selected.extend((answer, user))
         persisted.extend((answer, user))
-        cursor = index
     selected.reverse()
     persisted.reverse()
     return selected, persisted
@@ -145,7 +162,8 @@ def _shared_history(history, messages, seed, legacy_attachments, retry):
 async def stream_chat(settings: dict[str, str], content: str | list, *,
                       system: str = SYSTEM_PROMPT, history_file: Path | None = None,
                       timeout: float = 300, naming=None, thinking: str | None = None,
-                      shared_messages=None, seed='', background='', legacy_attachments=None, retry=False):
+                      shared_messages=None, seed='', background='', legacy_attachments=None,
+                      retry_messages=None, shared_turn=None):
     """Yield (token/thinking/finish, text); persist only complete exchanges."""
     base, model, key = api_config(settings)
     history = []
@@ -160,7 +178,7 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
             raise DirectAPIError("直连会话历史损坏，请新建会话") from None
     persisted = history
     if shared_messages is not None:
-        history, persisted = _shared_history(history, shared_messages, seed, legacy_attachments, retry)
+        history, persisted = _shared_history(history, shared_messages, seed, legacy_attachments, retry_messages)
         if seed and not history:
             if isinstance(content, list):
                 content = [{**content[0], 'text': seed + content[0]['text']}, *content[1:]]
@@ -251,6 +269,6 @@ async def stream_chat(settings: dict[str, str], content: str | list, *,
     if history_file is not None:
         if shared_messages is not None:
             user = {**user, '_sharedIndex': len(shared_messages) - 1,
-                    '_sharedTime': shared_messages[-1]['timestamp']}
+                    '_sharedTime': shared_messages[-1]['timestamp'], '_sharedTurn': shared_turn}
         _save_history(history_file, [*persisted, user, {"role": "assistant", "content": "".join(text)}])
     yield "finish", "stop"

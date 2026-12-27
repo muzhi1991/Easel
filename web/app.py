@@ -4126,7 +4126,7 @@ async def _run_harness_chat(req: ChatRequest, sk: str, message: str, runtime: st
 
 
 async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit,
-                           *, run: DirectChatRun | None = None) -> str:
+                           *, run: DirectChatRun | None = None, retry_messages=None) -> str:
     """Run one API turn with the same stop/recovery/session locking as Gateway chat."""
     pk = f"web:{sk}"
     turn_id = req.turnId or uuid.uuid4().hex
@@ -4177,7 +4177,8 @@ async def _run_direct_chat(req: ChatRequest, sk: str, content, system: str, emit
         direct_options = {}
         if req.conversationId:
             shared = _conversations().get(req.conversationId)
-            direct_options.update(shared_messages=shared['messages'], retry=req.truncateAt is not None,
+            direct_options.update(shared_messages=shared['messages'], shared_turn=turn_id,
+                                  retry_messages=retry_messages,
                                   seed=hermes_history.seed_background(shared.get('seedSnapshot')),
                                   background=_shared_background(shared, 'api'),
                                   legacy_attachments=lambda row: _legacy_direct_attachments(req, row))
@@ -4581,7 +4582,11 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
 
     req, run = await _reserve_chat_run(req, runtime)
 
+    direct_options = {}
     if req.conversationId:
+        if direct and req.truncateAt is not None:
+            # begin checks the same revision before committing the replacement.
+            direct_options['retry_messages'] = shared['messages']
         user_message = {"role": "user", "content": req.displayMessage if req.displayMessage is not None else req.message}
         if req.attachments:
             user_message["attachments"] = [a.model_dump() for a in req.attachments]
@@ -4691,7 +4696,8 @@ async def api_chat_stream(req: ChatRequest, *, interactive: bool = True):
         if direct:
             try:
                 await _run_direct_chat(
-                    req.model_copy(update={"turnId": turn_id}), sk, content, system, to_client, run=run)
+                    req.model_copy(update={"turnId": turn_id}), sk, content, system, to_client, run=run,
+                    **direct_options)
             finally:
                 to_client("done", sessionKey=sk)
                 client_q.put_nowait(CLIENT_DONE)

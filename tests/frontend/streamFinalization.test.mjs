@@ -15,6 +15,11 @@ function visit(node) {
 }
 visit(parsed);
 
+const history = {};
+runInNewContext(ts.transpileModule(readFileSync(new URL('../../web/frontend/src/lib/sessionHistory.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: history });
+
 function setup(overrides = {}) {
   const owner = { content: 'shown', thinking: 'thinking', steps: ['step'], questions: [{ id: 'question' }] };
   const streamAcc = { current: { session: owner } };
@@ -24,7 +29,7 @@ function setup(overrides = {}) {
   const messages = [];
   const stops = [];
   const context = {
-    useCallback: callback => callback, finalizers, streamAcc, typingBuf,
+    useCallback: callback => callback, finalizers, streamAcc, typingBuf, ...history, finishingStreams: { current: new Map() },
     sessionsRef: { current: [] }, refreshShared() {}, reportHistoryError() {},
     streamCtl: { current: { session: { abort() {} } } },
     document: { visibilityState: 'visible' },
@@ -53,7 +58,7 @@ for (const result of ['stopped', 'missing', 'offline']) {
   test(`server stop ${result} exposes recovery only for an unconfirmed stop`, async () => {
     const cleared = [];
     const state = setup({
-      sessionsRef: { current: [{ id: 'session', source: 'server' }] },
+      sessionsRef: { current: [{ id: 'session', source: 'server', pendingTurnId: 'T1' }] },
       streamCtl: { current: { session: new AbortController() } },
       stopChat: async () => {
         if (result === 'offline') throw new Error('offline');
@@ -111,4 +116,24 @@ test('error completion preserves buffered text and activity only once', () => {
   assert.equal(state.messages.length, 1);
   assert.equal(state.messages[0].message.content, 'shown buffered\n\nError: failed');
   assert.equal(state.messages[0].message.activity, 'step');
+});
+
+
+test('shared stop pins the finishing turn and never falls back to a bare session stop', async () => {
+  for (const pendingTurnId of ['T2', undefined]) {
+    const calls = [];
+    const finishing = new Map([['session', 'T1']]);
+    const session = { id: 'session', source: 'server', pendingTurnId };
+    const state = setup({
+      sessionsRef: { current: [session] }, finishingStreams: { current: finishing },
+      streamCtl: { current: {} }, streamAcc: { current: {} },
+      stopChat: async (...args) => { calls.push(args); return { stopped: false }; },
+    });
+    state.handleStopStream('session');
+    await new Promise(resolve => setImmediate(resolve));
+    finishing.clear();
+    session.pendingTurnId = undefined;
+    state.handleStopStream('session');
+    assert.deepEqual(calls, [['session', 'T1']]);
+  }
 });

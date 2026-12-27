@@ -62,7 +62,7 @@ export async function readCachedSummaries(): Promise<ChatSession[]> {
 }
 
 /** Only authoritative network summaries can create/delete cache identities. */
-export async function cacheSummaries(incoming: ChatSession[], replace = true, knownIds?: Set<string>): Promise<void> {
+export async function cacheSummaries(incoming: ChatSession[], replace = true, known?: Map<string, number | undefined>): Promise<void> {
   await transact('readwrite', async (tx) => {
     const summaries = tx.objectStore('summaries');
     const previous = await result<ChatSession[]>(summaries.getAll());
@@ -73,7 +73,7 @@ export async function cacheSummaries(incoming: ChatSession[], replace = true, kn
     const byId = new Map(previous.map(s => [s.id, s]));
     const ids = new Set(incoming.map(s => s.id));
     for (const old of previous) {
-      if (replace && !ids.has(old.id) && (!knownIds || knownIds.has(old.id))) {
+      if (replace && !ids.has(old.id) && (!known || (old.revision && known.get(old.id) === old.revision))) {
         for (const name of ['summaries', 'history', 'usage']) tx.objectStore(name).delete(old.id);
         deleted.put({ id: old.id, at: Date.now() });
       }

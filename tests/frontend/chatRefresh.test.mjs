@@ -117,3 +117,24 @@ test('a page from another session or before an optimistic send cannot overwrite 
   assert.equal(history.mergeMessagePage(current, { ...session(), revision: 2 }, 'latest'), current);
   assert.equal(history.mergeMessagePage(session(), { ...session(), id: 'other' }, 'latest').id, current.id);
 });
+
+test('list absence cannot remove sessions persisted or advanced while the request was pending', async () => {
+  for (const revision of [0, 1]) {
+    const before = { ...session(), revision };
+    const current = { ...before, revision: revision + 1 };
+    let release, result;
+    const context = {
+      mergeSessionSummary: history.mergeSessionSummary, useCallback: fn => fn,
+      sessionsRef: { current: [before] }, historyBusy: { current: new Set() }, streamCtl: { current: {} },
+      setHistoryVerified() {}, setHistoryError() {}, loadSessions: () => [],
+      loadSharedSessions: () => new Promise(resolve => { release = resolve; }),
+      setSessions: updater => { result = updater([current]); },
+    };
+    runInNewContext(outputText, context);
+    const pending = context.refresh();
+    context.sessionsRef.current = [current];
+    release([]);
+    await pending;
+    assert.equal(result[0], current);
+  }
+});

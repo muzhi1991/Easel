@@ -218,7 +218,9 @@ process.stdout.write(JSON.stringify(out));"""
       assert(!await cache.readCachedHistory('race'),'old epoch resurrected');
       await cache.cacheMessagePage({...page(0,1,3,1),messageCount:1});
       assert((await cache.readCachedHistory('race')).messages.length===1,'new epoch missing');
-      await cache.cacheSummaries([]);
+      await cache.cacheSummaries([],true,new Map([['race',2]]));
+      assert((await cache.readCachedHistory('race')).revision===3,'stale list deleted newer history');
+      await cache.cacheSummaries([],true,new Map([['race',3]]));
       await cache.cacheMessagePage(page(0,50));
       assert(!await cache.readCachedHistory('race'),'deleted history resurrected');
       await cache.cacheSummaries([s]);
@@ -268,7 +270,9 @@ def update_check(browser):
 
     busy_other = False
     context = browser.new_context()
-    context.add_init_script("localStorage.setItem('easel_onboarding_seen','1')")
+    context.add_init_script("""localStorage.setItem('easel_onboarding_seen','1');
+        localStorage.setItem('easel_sessions', JSON.stringify([{id:'legacy', title:'Legacy side', created:1,
+          parentSessionId:'gone', pendingTurnId:'abandoned', messages:[{role:'user', content:'old'}]}]))""")
     def api(route):
         path = urlparse(route.request.url).path
         if path.endswith('/conversations'):
@@ -293,6 +297,7 @@ def update_check(browser):
             tab.goto(url, wait_until='domcontentloaded')
             tab.evaluate('navigator.serviceWorker.ready.then(() => true)')
             tab.wait_for_function('!!navigator.serviceWorker.controller')
+            tab.locator('.session-item-title', has_text='Legacy side').wait_for()
         old_caches = page.evaluate('caches.keys()')
         # Force a second installation without changing the shell version.
         # Neither updatefound nor reopening a page with reg.waiting should prompt.

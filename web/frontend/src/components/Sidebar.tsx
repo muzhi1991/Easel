@@ -1,3 +1,4 @@
+import { isLegacySide } from '../lib/sessionHistory';
 import { groupVisibleSessions, sideTitle } from '../lib/side-session';
 import SettingsSelect from './SettingsSelect';
 import { useEffect, useState } from 'react';
@@ -96,7 +97,7 @@ export default function Sidebar({
         {s.parentSessionId && <span className="session-lead side"><IconSideSession size={13} /></span>}
         <span className="session-item-title" title={s.title}>{s.parentSessionId ? sideTitle(s.title) : s.title}{showAll && <small className="local-history-badge">{s.persona || '通用模式'}</small>}{s.source !== 'server' && <small className="local-history-badge">本地旧记录</small>}</span>
         {children.has(s.id) && <span className="session-side-count">{children.get(s.id)!.length}</span>}
-        <div className="session-actions">
+        {!isLegacySide(s) && <div className="session-actions">
           <button className="session-act" title="复制或移动到画像" disabled={!!s.pendingTurnId}
             onClick={(e) => { e.stopPropagation(); onTransfer(s.id); }}>↗</button>
           <button className="session-act" title="重命名"
@@ -107,7 +108,7 @@ export default function Sidebar({
           </button>
           <button className="session-act danger" title="删除"
             onClick={(e) => { e.stopPropagation(); onSessionDelete(s.id); }}><IconTrash size={14} /></button>
-        </div>
+        </div>}
       </div>
     );
   };
