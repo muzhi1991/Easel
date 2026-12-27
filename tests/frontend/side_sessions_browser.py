@@ -504,7 +504,11 @@ def check_account_and_history(browser, url, root):
         expect(page.get_by_title('发送', exact=True)).to_be_enabled()
         page.get_by_label('关闭画像提示').click()
 
-        # Neither intermediate version is polled. Only the server epoch reveals the change.
+        # Keep an upload in flight while both changes happen between list reads.
+        delay_uploads = True
+        with page.expect_request('**/api/upload'):
+            picker.set_input_files(dict(name='between.txt', mimeType='text/plain', buffer=b'between'))
+        page.get_by_text('上传中…', exact=True).wait_for()
         db.patch('shared_aba', 4, {'persona': 'Bob'})
         db.patch('shared_aba', 5, {'persona': 'Alice', 'title': 'Alice again'})
         page.evaluate("window.dispatchEvent(new Event('focus'))")
@@ -513,6 +517,17 @@ def check_account_and_history(browser, url, root):
         expect(page.locator('.attach-chip')).to_have_count(0)
         page.get_by_text('已清除原画像', exact=False).wait_for()
         page.get_by_label('关闭画像提示').click()
+        expect(page.locator('.composer-attach-btn')).to_be_enabled()
+        composer.fill('latest Alice')
+        pending, data = held_uploads.pop()
+        delay_uploads = False
+        pending.fulfill(json=data)
+        page.get_by_text('未加入当前草稿', exact=False).wait_for()
+        expect(composer).to_have_value('latest Alice')
+        expect(page.locator('.attach-chip')).to_have_count(0)
+        expect(page.get_by_title('发送', exact=True)).to_be_enabled()
+        page.get_by_label('关闭画像提示').click()
+        composer.fill('')
         other.close()
 
         # A successful local PATCH is held before React can see its response.

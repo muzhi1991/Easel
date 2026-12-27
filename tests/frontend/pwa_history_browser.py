@@ -280,8 +280,14 @@ def slow_list_check(browser, url):
     page.goto(url, wait_until='domcontentloaded')
     timeout = page.get_by_text('会话列表请求超时', exact=False)
     timeout.wait_for(timeout=19000)
+    # Dismissing the diagnostic must not cancel the next automatic poll.
+    with page.expect_request('**/api/conversations'):
+        page.get_by_role('button', name='关闭提示', exact=True).click()
+        timeout.wait_for(state='hidden')
     page.locator('.session-item-title', has_text='Slow list 1').wait_for()
-    timeout.wait_for(state='hidden')
+    page.get_by_text('正在核对服务端记录', exact=False).wait_for(state='hidden')
+    page.locator('.new-chat-btn').click()
+    page.wait_for_selector('.composer-attach-btn:enabled')
     assert stalled[0].request.failure, 'hung GET was not aborted'
     stalled[0].abort()  # Release Playwright's route after the browser cancelled it.
     slow = True
@@ -308,7 +314,7 @@ def slow_list_check(browser, url):
         })""")
         assert cached['revision'] == revision and cached['title'] == f'Slow list {revision}'
     context.close()
-    print('cold timeout recovery / two consecutive 6s lists / verified React state / native IndexedDB: PASS')
+    print('dismissed cold timeout recovery / two consecutive 6s lists / verified React state / native IndexedDB: PASS')
 
 
 def update_check(browser):

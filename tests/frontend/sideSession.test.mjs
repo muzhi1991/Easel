@@ -275,36 +275,37 @@ test('legacy side actions do not open dialogs or touch storage, history or remot
   }
 });
 
-test('a late list cannot supersede a newer list in React or the summary cache', async () => {
+function pollingFixture() {
   const api = {}, saved = [], pending = [];
   runInNewContext(compile(read('lib/sharedSessions.ts')), {
     exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
     require: id => id === './sessionHistory' ? history : {
       readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
     },
-    fetch: () => new Promise(resolve => pending.push(rows => resolve({ok: true, json: async () => rows}))),
+    fetch: (_, {signal}) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+      pending.push({signal, reply: rows => resolve({ok: true, json: async () => rows})});
+    }),
   });
+  return {api, saved, pending};
+}
+
+test('a late list cannot supersede a newer list in React or the summary cache', async () => {
+  const {api, saved, pending} = pollingFixture();
   const old = api.loadSharedSessions();
   await new Promise(resolve => setImmediate(resolve));
   const latest = api.loadSharedSessions();
   await new Promise(resolve => setImmediate(resolve));
-  pending[1]([parent]);
+  pending[1].reply([parent]);
   assert.equal((await latest)[0].id, parent.id);
-  pending[0]([]);
+  pending[0].reply([]);
   assert.equal(await old, null);
   assert.equal(saved.length, 1);
   assert.equal(saved[0][0].id, parent.id);
 });
 
 test('timer ticks skip valid lists but do not block a fresh list after a shared write', async () => {
-  const api = {}, saved = [], pending = [];
-  runInNewContext(compile(read('lib/sharedSessions.ts')), {
-    exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
-    require: id => id === './sessionHistory' ? history : {
-      readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
-    },
-    fetch: () => new Promise(resolve => pending.push(rows => resolve({ok: true, json: async () => rows}))),
-  });
+  const {api, saved, pending} = pollingFixture();
   const tick = () => api.loadSharedSessions(true);
   const old = tick();
   await new Promise(resolve => setImmediate(resolve));
@@ -314,32 +315,23 @@ test('timer ticks skip valid lists but do not block a fresh list after a shared 
   const fresh = tick();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pending.length, 2);
-  pending[0]([]);
+  pending[0].reply([]);
   assert.equal(await old, null);
   assert.equal(await tick(), null);
-  pending[1]([parent]);
+  pending[1].reply([parent]);
   assert.equal((await fresh)[0].revision, parent.revision);
   assert.equal(saved.length, 1);
 });
 
 test('timeout aborts a stuck list and frees the next background poll to update the cache', async () => {
-  const api = {}, saved = [];
-  let first;
-  runInNewContext(compile(read('lib/sharedSessions.ts')), {
-    exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
-    require: id => id === './sessionHistory' ? history : {
-      readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
-    },
-    fetch: async (_, {signal}) => {
-      if (first) return {ok: true, json: async () => [parent]};
-      first = signal;
-      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-    },
-  });
+  const {api, saved, pending} = pollingFixture();
   await assert.rejects(api.loadSharedSessions(true, 25), /会话列表请求超时/);
-  assert.equal(first.aborted, true);
+  assert.equal(pending[0].signal.aborted, true);
   assert.equal(saved.length, 0);
-  const fresh = await api.loadSharedSessions(true);
+  const poll = api.loadSharedSessions(true);
+  await new Promise(resolve => setImmediate(resolve));
+  pending[1].reply([parent]);
+  const fresh = await poll;
   assert.equal(fresh[0].id, parent.id);
   assert.deepEqual(saved, [fresh]);
 });

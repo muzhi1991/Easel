@@ -85,6 +85,7 @@ export default function App() {
   const [historyError, setHistoryError] = useState('');
   const [personaError, setPersonaError] = useState('');
   const [historyReady, setHistoryReady] = useState(false);
+  const [initialLoadAttempted, setInitialLoadAttempted] = useState(false);
   const [historyVerified, setHistoryVerified] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const hydrated = useRef(new Set<string>());
@@ -220,8 +221,8 @@ export default function App() {
     if (previous && previous.persona === persona && previous.serverEpoch === serverEpoch) {
       return [sessionId, previous] as const;
     }
-    const personaEpoch = previous ? Math.max(previous.personaEpoch + 1, serverEpoch) : serverEpoch;
-    return [sessionId, { sessionId, persona, personaEpoch, serverEpoch }] as const;
+    const localEpoch = previous ? Math.max(previous.localEpoch + 1, serverEpoch) : serverEpoch;
+    return [sessionId, { sessionId, persona, localEpoch, serverEpoch }] as const;
   })), [sessions]);
   useLayoutEffect(() => { liveOwners.current = owners; }, [owners]);
 
@@ -343,7 +344,11 @@ export default function App() {
       }
       try {
         await refreshShared(undefined, cached);
-      } catch (error) { if (!cancelled) reportHistoryError(error); }
+      } catch (error) {
+        if (!cancelled) reportHistoryError(error);
+      } finally {
+        if (!cancelled) setInitialLoadAttempted(true);
+      }
     };
     void initialize();
     const retry = () => { if (!cancelled) void initialize(); };
@@ -352,7 +357,7 @@ export default function App() {
   }, [refreshShared, reportHistoryError]);
 
   // A failed cold start has no cached history, but still needs automatic retries.
-  const canPoll = historyReady || !!historyError;
+  const canPoll = historyReady || initialLoadAttempted;
   useEffect(() => {
     if (!canPoll) return;
     const refresh = (background = false) => {
@@ -1221,7 +1226,7 @@ export default function App() {
   const renderChat = (session: ChatSession, inPanel = false) => (
     <ChatPage
       apiDirect={apiDirect}
-      key={session.id + ':' + owners.get(session.id)!.personaEpoch}
+      key={session.id + ':' + owners.get(session.id)!.localEpoch}
       session={session}
       uploading={!!uploadingSessions[session.id]} onUploadChange={delta => changeUploads(owners.get(session.id)!, delta)}
       draft={draftFor(session)} updateDraft={update => updateDraft(session, update)}

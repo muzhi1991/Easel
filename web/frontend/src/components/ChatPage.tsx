@@ -13,7 +13,7 @@ import { IconSideSession, IconArrowLeft, IconArrowUp, IconStop, IconPlus, IconFi
 export interface DraftOwner {
   sessionId: string;
   persona: string;
-  personaEpoch: number;
+  localEpoch: number;
   serverEpoch: number;
 }
 
