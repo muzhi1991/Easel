@@ -286,3 +286,13 @@ def test_persona_epoch_tracks_only_real_rebindings(store):
         assert result.get('personaEpoch', 0) == epoch
         assert next(s for s in store.list() if s['id'] == sid).get('personaEpoch', 0) == epoch
     assert not store.transfer(sid, revision, 'Alice', copy=True).get('personaEpoch')
+
+
+@pytest.mark.parametrize('initial, patched', [(None, ''), ('', None)])
+def test_general_persona_patch_keeps_side_injection_compatible(store, initial, patched):
+    parent = store.create(dict(id='shared_general', title='general', persona=initial, created=1))
+    side = store.derive(parent['id'], 1, revision=parent['revision'])
+    saved = store.patch(parent['id'], 2, {'persona': patched})
+    assert saved['persona'] is None and not saved.get('personaEpoch')
+    result = store.enqueue_injection(parent['id'], saved['revision'], side['id'], 'ok', side_revision=1)
+    assert result['pendingInjections'][0]['text'] == 'ok'

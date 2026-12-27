@@ -192,7 +192,8 @@ class Conversations:
             self._check(side, side_revision)
             if side.get('pendingTurnId'):
                 raise Conflict('请等待旁路会话完成后再带回')
-            if side.get('parentSessionId') != parent_id or side.get('persona') != parent.get('persona'):
+            if (side.get('parentSessionId') != parent_id or
+                    (side.get('persona') or '') != (parent.get('persona') or '')):
                 raise Conflict('旁路会话与主会话归属不符')
             text = text.strip()
             if not text:
@@ -252,6 +253,8 @@ class Conversations:
             return self._insert(db, data)
 
     def patch(self, identifier, revision, changes):
+        if 'persona' in changes:
+            changes = {**changes, 'persona': changes['persona'] or None}
         if changes.keys() - {'persona', 'title', 'thinking', 'archived'}:
             raise Conflict('只能修改画像、标题、思考级别和归档状态')
         with self.transaction() as db:
