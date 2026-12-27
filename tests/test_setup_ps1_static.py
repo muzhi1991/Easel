@@ -315,9 +315,10 @@ def test_gateway_ps1_has_configurable_bounded_start_timeout() -> None:
     环境变量入口和 15--600 秒边界，避免后续改回硬编码或接受不受控的等待时间。
     """
     text = _read(GATEWAY_PS1)
-    assert "$GatewayStartTimeoutSec = 120" in text
-    assert "from easel.timeouts import gateway_start_timeout; print(gateway_start_timeout())" in text
-    assert "$GatewayStartTimeoutSec = $seconds" in text
+    assert not re.search(r"\$GatewayStartTimeoutSec\s*=\s*[1-9]", text)
+    assert "from easel.timeouts import gateway_start_timeout" in text
+    assert "print(resolve_gateway_port(), gateway_start_timeout())" in text
+    assert "[ref]$GatewayStartTimeoutSec" in text
     assert "EASEL_GATEWAY_START_TIMEOUT_SEC" not in text
     from easel.timeouts import gateway_start_timeout
     for seconds in (14, 15, 600, 601):
@@ -556,18 +557,19 @@ def test_setup_ps1_tui_uses_utf8_for_braille_spinner_and_restores_encoding() -> 
 
 
 def test_gateway_restart_requires_unique_identity_and_never_forces_port():
-    from easel.timeouts import TIMEOUT_WINDOWS_GATEWAY_START, gateway_restart_timeout
+    from easel.timeouts import TIMEOUT_WINDOWS_GATEWAY_START, TIMEOUT_GATEWAY_RESTART_OVERHEAD, gateway_restart_timeout
     source = _read(GATEWAY_PS1)
     process = source[source.index('function Test-EaselGatewayCommand'):source.index('switch ($args[0])')]
     assert '[regex]::Escape($ProfileName)' in process
     assert 'Select-Object -First' not in process
     assert process.index('$candidates.Count -gt 1') < process.index('Stop-Process')
     assert 'gateway run --force' not in source
-    assert f'$GatewayStartTimeoutSec = {TIMEOUT_WINDOWS_GATEWAY_START}' in source
+    assert f'$GatewayStartTimeoutSec = {TIMEOUT_WINDOWS_GATEWAY_START}' not in source
+    default = TIMEOUT_WINDOWS_GATEWAY_START + TIMEOUT_GATEWAY_RESTART_OVERHEAD
     assert gateway_restart_timeout(True, '600') > 600
     for invalid in ('1_5', ' 15', '+15', '１５'):
-        assert gateway_restart_timeout(True, invalid) == gateway_restart_timeout(True, None)
-    assert gateway_restart_timeout(True, '601') == gateway_restart_timeout(True, None)
+        assert gateway_restart_timeout(True, invalid) == default
+    assert gateway_restart_timeout(True, '601') == default
 
 
 @pytest.mark.parametrize('shell', ['powershell', 'pwsh'])

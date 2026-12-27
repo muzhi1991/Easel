@@ -202,7 +202,8 @@ Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject @{{changed=$scrip
 
 
 @pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
-@pytest.mark.parametrize('mode', ['empty', 'candidate-only', 'listener-only', 'multiple', 'other-port', 'wrong-pid', 'changed', 'netstat-other', 'netstat-ok', 'ok'])
+@pytest.mark.parametrize('mode', ['empty', 'candidate-only', 'listener-only', 'multiple', 'other-port', 'wrong-pid', 'changed', 'netstat-other', 'netstat-ok', 'ok',
+                                  'cim-query', 'cim-recheck', 'netstat-error', 'netstat-missing'])
 def test_gateway_only_stops_verified_listener(shell, mode, tmp_path):
     executable = shutil.which(shell)
     if not executable:
@@ -222,6 +223,7 @@ function Test-Gateway { return (Test-Path "$PSScriptRoot/started") }
 function Start-Process { Set-Content -Path "$PSScriptRoot/started" -Value "start" }
 $script:reads=0
 function Get-CimInstance {
+    if ($mode -eq 'cim-query' -or ($mode -eq 'cim-recheck' -and $script:reads)) { throw 'CIM unavailable' }
     if ($mode -in 'empty','listener-only') { return }
     if ($mode -eq 'multiple') { [pscustomobject]@{ProcessId=456;CreationDate=41;CommandLine='node openclaw --profile easel gateway run'} }
     [pscustomobject]@{ProcessId=123;CreationDate=42;CommandLine='node openclaw --profile easel gateway run'}
@@ -239,6 +241,8 @@ function Get-NetTCPConnection {
     [pscustomobject]@{LocalPort=$actualPort;State='Listen';OwningProcess=$owner}
 }
 function netstat.exe {
+    if ($mode -eq 'netstat-missing') { throw 'netstat unavailable' }
+    if ($mode -eq 'netstat-error') { $global:LASTEXITCODE=1; return }
     $global:LASTEXITCODE=0
     '  TCP 127.0.0.1:39001 0.0.0.0:0 LISTENING 123'
     '  TCP 127.0.0.1:137289 0.0.0.0:0 LISTENING 123'
@@ -297,3 +301,11 @@ def test_gateway_reads_python_start_budget(shell, tmp_path):
                                 env=dict(os.environ, EASEL_GATEWAY_START_TIMEOUT_SEC=setting,
                                          EASEL_GATEWAY_PORT='37289'), timeout=15, capture_output=True, text=True)
         assert result.returncode == 0 and result.stdout.strip() == f'37289/{expected}', result
+
+    for command in ('raise SystemExit(9)', 'print(37289)', 'print(37289, 0)', 'print(37289, None)'):
+        broken = tmp_path / 'broken.ps1'
+        broken.write_text(script.read_text(encoding='utf-8-sig').replace(
+            'print(resolve_gateway_port(), gateway_start_timeout())', command), encoding='utf-8-sig')
+        result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(broken)],
+                                timeout=15, capture_output=True, text=True, errors='replace')
+        assert result.returncode != 0 and 'gateway' in result.stderr, result

@@ -47,26 +47,30 @@ if (-not $pyExe) {
     exit 1
 }
 # PS 5.1 按 [Console]::OutputEncoding 解码原生命令 stdout（中文系统是 OEM 936），
-# 而 Python 输出 UTF-8；这里只取一个数字，仍统一设好编码以免将来扩展时踩坑。
+# 而 Python 输出 UTF-8；这里只取端口和启动预算，仍统一设好编码以免将来扩展时踩坑。
 $prevEnc = [Console]::OutputEncoding
 $prevPyPath = $env:PYTHONPATH
 try {
     [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $env:PYTHONPATH = $Root
     $probe = Invoke-NativeCapturePS $pyExe ($pyPre + @('-c',
-        'from easel.gateway_endpoint import resolve_gateway_port as p; print(p())'))
-    $budget = Invoke-NativeCapturePS $pyExe ($pyPre + @('-c',
-        'from easel.timeouts import gateway_start_timeout; print(gateway_start_timeout())'))
+        'from easel.gateway_endpoint import resolve_gateway_port; from easel.timeouts import gateway_start_timeout; print(resolve_gateway_port(), gateway_start_timeout())'))
 } finally {
     [Console]::OutputEncoding = $prevEnc
     $env:PYTHONPATH = $prevPyPath
 }
 $Port = 0
-if ($probe.Ok) { [void][int]::TryParse(($probe.Output -split "`n" | Where-Object { $_ } | Select-Object -Last 1).Trim(), [ref]$Port) }
-# 解析不出来就明着失败，而不是退到一个猜的端口 —— 「悄悄探错端口」正是要根治的病。
+$GatewayStartTimeoutSec = 0
+if ($probe.Ok -and $probe.Output.Trim() -match '^([0-9]+) ([0-9]+)$') {
+    [void][int]::TryParse($Matches[1], [ref]$Port)
+    [void][int]::TryParse($Matches[2], [ref]$GatewayStartTimeoutSec)
+}
 if ($Port -le 0) {
-    Write-Error "[easel] 无法解析 gateway 端口（需要能 import easel）。手动查：`n" +
-                "        `$env:PYTHONPATH='$Root'; $pyExe -c ""from easel.gateway_endpoint import describe; print(describe())"""
+    Write-Error "[easel] 无法解析 gateway 端口和启动超时（Python 探针退出码 $($probe.Code)），请检查 $pyExe 能否导入 easel.gateway_endpoint 和 easel.timeouts。"
+    exit 1
+}
+if ($Port -gt 65535 -or $GatewayStartTimeoutSec -le 0) {
+    Write-Error '[easel] Python 探针返回无效的 gateway 端口或启动超时，已取消操作。'
     exit 1
 }
 # 把解析结果**无条件**钉给 OpenClaw：gateway 进程只认 OPENCLAW_GATEWAY_PORT。
@@ -77,14 +81,6 @@ $env:OPENCLAW_GATEWAY_PORT = "$Port"
 function Test-Gateway {
     try { Invoke-WebRequest "http://127.0.0.1:$Port/healthz" -UseBasicParsing -TimeoutSec 2 | Out-Null; return $true }
     catch { return $false }
-}
-
-# OpenClaw 在 Windows 首次启动时还要加载插件、检查 agent 状态，冷启动可能超过一分钟。
-# 允许部署者按机器性能调整等待上限；避免安装器在网关仍在正常启动时过早报失败。
-$GatewayStartTimeoutSec = 120
-$seconds = 0
-if ($budget.Ok -and [int]::TryParse($budget.Output.Trim(), [ref]$seconds) -and $seconds -gt 0) {
-    $GatewayStartTimeoutSec = $seconds
 }
 
 function Test-EaselGatewayCommand([string]$CommandLine) {
@@ -101,7 +97,7 @@ function Test-EaselGatewayCommand([string]$CommandLine) {
 }
 
 function Get-GatewayProcess {
-    Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
+    Get-CimInstance Win32_Process -ErrorAction Stop -Filter "Name = 'node.exe'" |
         Where-Object { Test-EaselGatewayCommand $_.CommandLine }
 }
 
@@ -112,8 +108,10 @@ function Get-GatewayListenerIds {
             Select-Object -ExpandProperty OwningProcess -Unique
     } catch {
         # Match only the local endpoint, including bracketed IPv6.
-        $rows = @(netstat.exe -ano)
-        if ($LASTEXITCODE -ne 0) {
+        try {
+            $rows = @(netstat.exe -ano)
+            if ($LASTEXITCODE -ne 0) { throw "netstat exit $LASTEXITCODE" }
+        } catch {
             Write-Warning "[easel] 无法查询端口 $Port 的监听进程，已取消停止。"
             exit 3
         }
@@ -127,7 +125,11 @@ function Get-GatewayListenerIds {
 }
 
 function Stop-Gateway {
-    $candidates = @(Get-GatewayProcess)
+    try { $candidates = @(Get-GatewayProcess) }
+    catch {
+        Write-Warning "[easel] 无法通过 CIM 查询端口 $Port 的 Gateway 候选进程，已取消停止。$_"
+        exit 3
+    }
     if ($candidates.Count -gt 1) {
         Write-Warning "[easel] 无法唯一确认 $ProfileName 的 Gateway 进程，已取消强制停止，请手动核对。"
         exit 3
@@ -142,7 +144,11 @@ function Stop-Gateway {
         Write-Warning "[easel] 无法确认 $ProfileName 的 Gateway 正在监听端口 $Port，已取消停止。"
         exit 3
     }
-    $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($target.ProcessId)"
+    try { $current = Get-CimInstance Win32_Process -ErrorAction Stop -Filter "ProcessId = $($target.ProcessId)" }
+    catch {
+        Write-Warning "[easel] 无法通过 CIM 复核端口 $Port 的 Gateway 进程，已取消停止。$_"
+        exit 3
+    }
     $owners = @(Get-GatewayListenerIds)
     if (!$current -or !$target.CreationDate -or $current.CreationDate -ne $target.CreationDate -or
         $current.CommandLine -cne $target.CommandLine -or $current.ProcessId -ne $target.ProcessId -or

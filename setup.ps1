@@ -508,14 +508,14 @@ function Write-NativeOutput([string]$Text, [string]$Diagnostics) {
         else { Write-Host $Diagnostics -ForegroundColor Yellow }
     }
     $lines = @(Get-NormalizedLines $Text)
-    $emitted = Test-OpenClawConfigChanged $lines
+    $changed = Test-OpenClawConfigChanged $lines
     foreach ($line in $lines) {
         if ($line -ne 'No change') {
             if ($script:TuiEnabled) { Add-TuiMessage $line 'Cyan' } else { Write-Host $line }
         }
     }
-    if ($script:TuiEnabled -and $emitted -and $script:CurrentStepIndex) { Render-TuiProgress $script:CurrentStepSubtitle }
-    return $emitted
+    if ($script:TuiEnabled -and $changed -and $script:CurrentStepIndex) { Render-TuiProgress $script:CurrentStepSubtitle }
+    return $changed
 }
 
 # 长耗时步骤转圈。注意三点：
