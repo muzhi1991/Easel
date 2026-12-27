@@ -27,10 +27,35 @@ def attachment_scope(session_id):
     return hashlib.sha256(session_id.strip().encode('utf-8')).hexdigest()[:20]
 
 
-def completed_messages(messages):
-    """Remove an interrupted answer and its prompt, including from handoff backgrounds."""
-    return [m for i, m in enumerate(messages) if not m.get('incomplete') and not (
-        m['role'] == 'user' and i + 1 < len(messages) and messages[i + 1].get('incomplete'))]
+def attachment_id(scope: str, path: str) -> str:
+    return hashlib.sha256(f"{scope}\0{path}".encode("utf-8")).hexdigest()[:24]
+
+
+def completed_messages(messages, *, pending_turn_id=None):
+    """Select replayable history without changing the transcript or its indices."""
+    result = []
+    for i, message in enumerate(messages):
+        if pending_turn_id and i == len(messages) - 1 and message['role'] == 'user':
+            break
+        if message['role'] == 'assistant' and (
+                message.get('incomplete') or message.get('recoveredTurnId') or not (message.get('content') or '').strip()):
+            if i and messages[i - 1]['role'] == 'user':
+                result.pop()
+            continue
+        result.append(message)
+    return result
+
+
+def _prune_transferred_attachments(data):
+    paths = data.pop('transferredAttachments', None)
+    if not paths:
+        return
+    refs = {(a.get('id'), a['path']) for m in data['messages'] if m['role'] == 'user'
+            for a in m.get('attachments') or []}
+    # Stored permissions are paths. Each path determines its only valid ID.
+    kept = [path for path in paths if (attachment_id(path.split('/')[1], path), path) in refs]
+    if kept:
+        data['transferredAttachments'] = kept
 
 
 class Conflict(Exception):
@@ -138,7 +163,7 @@ class Conversations:
 
     @staticmethod
     def _snapshot(parent, turns, now):
-        messages = completed_messages(parent['messages'])
+        messages = completed_messages(parent['messages'], pending_turn_id=parent.get('pendingTurnId'))
         snapshot = dict(mainTitle=parent['title'][:500], createdAt=now, items=[],
                         turnsLabel='最近 0 轮', truncated=False)
         end = len(messages)
@@ -382,7 +407,11 @@ class Conversations:
                              (original.get('attachments') or []) == (message.get('attachments') or []))
                 if not unchanged and not message['content'].strip() and not message.get('attachments'):
                     raise Conflict('修改后的消息不能为空')
-                if unchanged and original.get('agentContent'):
+                if truncate_at < data.get('transferCount', 0):
+                    # Legacy transfers retained hidden prompts. Even a matching
+                    # retry payload may have copied one from the previous profile.
+                    message = {k: v for k, v in message.items() if k not in ('agentContent', 'injectedFrom')}
+                elif unchanged and original.get('agentContent'):
                     message = original
                 elif original.get('injectedFrom'):
                     # An edited resend may still carry the old hidden prompt from a stale client.
@@ -400,6 +429,8 @@ class Conversations:
                 data['title'] = title or data['title']
             data['turnStarted'] = time.time()
             data['messages'].append({**message, 'timestamp': int(data['turnStarted'] * 1000)})
+            if truncate_at is not None:
+                _prune_transferred_attachments(data)
             data['pendingTurnId'] = turn_id
             db.execute('INSERT INTO turns VALUES (?, ?)', (turn_id, identifier))
             return self._put(db, data)

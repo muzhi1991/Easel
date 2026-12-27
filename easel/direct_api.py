@@ -118,7 +118,9 @@ def _client_messages(rows):
             continue
         if tags and (tags - {'_sharedIndex', '_sharedTime', '_sharedTurn'}
                      or type(user.get('_sharedIndex')) is not int or user['_sharedIndex'] < 0
-                     or type(user.get('_sharedTime')) is not int or user['_sharedTime'] < 0
+                     or '_sharedTime' not in user
+                     or (user['_sharedTime'] is not None and
+                         (type(user['_sharedTime']) is not int or user['_sharedTime'] < 0))
                      or ('_sharedTurn' in tags and not valid_turn_id(user['_sharedTurn']))):
             continue
         messages.append({'role': 'user', 'content': _client_content(user['content'])})

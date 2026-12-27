@@ -276,6 +276,37 @@ def test_hermes_inherited_permission_on_server_continuation(legacy, tmp_path, mo
     asyncio.run(scenario())
 
 
+def test_tool_only_end_turn_keeps_hermes_ready(legacy, tmp_path, monkeypatch):
+    import sys
+    from easel.harnesses.hermes import HermesAdapter
+    from easel.harnesses.rpc import close_sessions
+
+    prepare(tmp_path, apply=True, expected=prepare(tmp_path)['fingerprint'])
+    fixture = Path(__file__).parent / 'fixtures' / 'harness_rpc.py'
+    command = (sys.executable, str(fixture), 'hermes', '--fake-mode=hermes-tool-only')
+    monkeypatch.setattr(HermesAdapter, 'launch_command', lambda self: command)
+    monkeypatch.setattr(web, 'ENV_FILE', tmp_path / '.env')
+
+    async def chat(turn):
+        return await web.api_chat(web.ChatRequest(
+            message=turn, sessionId='first', turnId=turn, conversationId='shared_first',
+            revision=legacy.get('shared_first')['revision']))
+
+    async def scenario():
+        try:
+            assert (await chat('tools'))['response'] == ''
+            answer = legacy.get('shared_first')['messages'][-1]
+            assert 'prepare draft' in answer['activity']
+            assert not answer['content'] and not answer.get('incomplete')
+            with legacy.transaction() as db:
+                assert hermes_history.lookup(db, 'first', 'shared_first')[4] == 'ready'
+            assert (await chat('followup'))['response'] == '你好'
+        finally:
+            await close_sessions()
+
+    asyncio.run(scenario())
+
+
 def test_side_registration_and_history_rebuild(legacy, tmp_path):
     side = legacy.derive('shared_first', 'all', revision=1)
     identifier, key = side['id'], side['agentSessionId']

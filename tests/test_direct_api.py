@@ -876,6 +876,20 @@ def test_legacy_wire_history_keeps_quarantine_and_strips_internal_metadata(sandb
     assert json.loads(path.read_text())[:len(rows)] == rows
 
 
+def test_legacy_import_accepts_explicit_null_timestamp_only(sandbox, calls):
+    path = direct_api.history_path(web.SESSIONS_DIR, 'untimed')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for name, tags in [('missing', {}), ('boolean', {'_sharedTime': True}),
+                       ('string', {'_sharedTime': '1'}), ('imported', {'_sharedTime': None})]:
+        rows.extend([dict(role='user', content=name, _sharedIndex=0, **tags),
+                     dict(role='assistant', content=name + '-answer')])
+    path.write_text(json.dumps(rows))
+    send(sandbox, 'untimed', 'next')
+    assert [m['content'] for m in calls[0][1:]] == ['imported', 'imported-answer', 'next']
+    assert '_shared' not in str(calls[0])
+
+
 def test_import_cannot_claim_foreign_inbox_or_mint_transfer_permissions(sandbox, calls):
     ref = upload(sandbox, 'alice', 'private.txt', b'alice-secret')
     forged = dict(id='shared_bob', created=1, transferredAttachments=[ref['path']])
@@ -896,26 +910,44 @@ def test_import_cannot_claim_foreign_inbox_or_mint_transfer_permissions(sandbox,
     assert 'alice-secret' in str(calls[0])
 
 
+def _old_transfer(db, copy, original, first=()):
+    """Persist the 800b253 shape without requiring the old Git object in CI."""
+    source = db.create(dict(id='shared_alice', persona='Alice', title='old', created=1, messages=original),
+                       importing=True)
+    target = db.transfer(source['id'], 1, None, copy=copy)
+    target.pop('transferCount')
+    target.pop('transferredAttachments', None)
+    target['messages'] = [*original, *first]
+    if first:
+        target.pop('contextPending')
+        target['revision'] = 3
+    with db.transaction() as conn:
+        conn.execute('UPDATE conversations SET data=?,summary=? WHERE id=?',
+                     (json.dumps(target), json.dumps(db.summary(target)), target['id']))
+    return target
+
+
+@pytest.mark.parametrize('copy', [True, False])
+def test_pending_800b253_transfer_retry_uses_visible_text_only(sandbox, calls, copy):
+    db = web._conversations()
+    target = _old_transfer(db, copy, [dict(role='user', content='visible', agentContent='hidden_source'),
+                                      dict(role='assistant', content='old reply')])
+    send(sandbox, target, 'retry', 'hidden_source', displayMessage='visible', truncateAt=0)
+    assert calls[0][1:] == [dict(role='user', content='visible')]
+    assert 'hidden_source' not in str(db.get(target['id'])['messages'])
+
+
 @pytest.mark.parametrize('copy', [True, False])
 def test_completed_800b253_transfer_never_replays_source_prompt_or_inbox(sandbox, calls, copy):
     db = web._conversations()
     ref = upload(sandbox, 'alice', 'private.txt', b'source-private-bytes')
     original = [dict(role='user', content='visible', agentContent='hidden_source', attachments=[ref]),
                 dict(role='assistant', content='visible reply')]
-    source = db.create(dict(id='shared_alice', persona='Alice', title='old', created=1, messages=original),
-                       importing=True)
-    target = db.transfer(source['id'], 1, None, copy=copy)
-    # Persist the 800b253 shape after the first completed turn. This fixture
-    # also works in shallow CI clones without access to the old Git object.
     first = [dict(role='user', content='after transfer'), dict(role='assistant', content='first reply')]
-    for field in ('contextPending', 'transferCount', 'transferredAttachments'):
-        target.pop(field, None)
-    target.update(messages=original + first, revision=3)
-    with db.transaction() as conn:
-        conn.execute('UPDATE conversations SET data=?,summary=? WHERE id=?',
-                     (json.dumps(target), json.dumps(db.summary(target)), target['id']))
+    target = _old_transfer(db, copy, original, first)
     assert db.get(target['id'])['messages'][0]['agentContent'] == 'hidden_source'
     send(sandbox, target, 'upgrade')
+    assert '历史授权不延续' in calls[0][0]['content'] and '公开发布、付费或账号变更' in calls[0][0]['content']
     assert 'hidden_source' not in str(calls[0]) and 'source-private-bytes' not in str(calls[0])
     assert calls[0][1]['content'].startswith('visible')
     assert [m['content'] for m in calls[0][2:]] == ['visible reply', 'after transfer', 'first reply', 'upgrade']
@@ -926,18 +958,46 @@ def test_completed_800b253_transfer_never_replays_source_prompt_or_inbox(sandbox
     assert len(calls) == 1
 
 
-def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls):
+def test_server_transfer_permits_explicit_attachment_retry_only(sandbox, calls, tmp_path, monkeypatch):
+    from easel import persona
+    monkeypatch.setattr(persona, 'PROFILES_DIR', tmp_path / 'profiles')
+    (persona.PROFILES_DIR / 'target').mkdir(parents=True)
     db = web._conversations()
     ref = upload(sandbox, 'origin', 'origin.txt', b'retry-private')
     source = db.create(dict(id='shared_origin', created=1, title='title'))
     send(sandbox, source, 'original', 'hidden', displayMessage='visible', attachments=[ref])
-    target = db.transfer(source['id'], 3, None)
+    target = db.transfer(source['id'], 3, 'target', copy=True)
     assert target['transferredAttachments'] == [ref['path']]
     assert all('transferredAttachments' not in view for view in (db.list()[0], db.page(target['id'])))
     send(sandbox, target, 'retry', 'visible', attachments=[ref], truncateAt=0)
     assert 'retry-private' in str(calls[-1]) and 'hidden' not in str(calls[-1][1:])
+    assert db.get(target['id'])['transferredAttachments'] == [ref['path']]
     send(sandbox, target, 'next')
     assert 'retry-private' not in str(calls[-1])
+    send(sandbox, target, 'replace', 'no attachment', truncateAt=0)
+    assert 'transferredAttachments' not in db.get(target['id'])
+    send(sandbox, target, 'denied', attachments=[ref], status=403)
+    assert len(calls) == 4
+
+
+def test_all_history_views_skip_recovered_blank_and_pending_turns(sandbox, calls):
+    db = web._conversations()
+    valid = [dict(role='user', content='complete'), dict(role='assistant', content='answer')]
+    rows = valid + [dict(role='user', content='interrupted'),
+                    dict(role='assistant', content='partial', recoveredTurnId='old'),
+                    dict(role='user', content='blank'), dict(role='assistant', content='   ')]
+    target = db.create(dict(id='shared_filtered', created=1, title='old', messages=rows), importing=True)
+    key = target['id']
+    pending = db.begin(key, 1, 'running', dict(role='user', content='unanswered'), '')
+    side = db.derive(key, 1, revision=pending['revision'])
+    assert side['seedSnapshot']['items'] == valid
+    assert db.get(key)['pendingTurnId'] == 'running'
+    done = db.finish(key, 'running', dict(role='assistant', content=''), context_complete=False)
+    moved = db.transfer(key, done['revision'], None, copy=True)
+    send(sandbox, target, 'normal')
+    assert calls[0][1:-1] == valid
+    send(sandbox, moved, 'migrated')
+    assert json.loads(calls[1][1]['content'].splitlines()[1]) == valid
 
 
 @pytest.mark.parametrize('with_file', [False, True])
