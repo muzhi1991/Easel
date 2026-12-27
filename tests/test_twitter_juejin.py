@@ -387,8 +387,35 @@ def test_settle_login_exits_early_when_logged_out_wall_visible():
         def wait_for_timeout(self, ms):
             waits.append(ms)
 
-    web_publisher._settle_login(_Page(), web_publisher.PLATFORMS["twitter-x"], max_ms=200)
-    assert waits == [], "可见登出墙出现时 _settle_login 应立刻提前退出"
+    web_publisher._settle_login(_Page(), web_publisher.PLATFORMS["twitter-x"], max_ms=5000)
+    assert len(waits) == 1, "连续确认登出墙可见后应立即提前退出，而不是等待满 settle 时间"
+
+
+def test_settle_login_survives_transient_login_button_before_account_anchor():
+    """SPA 首帧短暂闪现登录按钮、下一轮出现账号锚点时，不能被提前误判为确定登出。"""
+    state = {"waits": 0}
+
+    class _VisibleEl:
+        def is_visible(self):
+            return True
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def query_selector(self, sel):
+            if state["waits"] == 0 and "loginButton" in sel:
+                return _VisibleEl()
+            if state["waits"] >= 1 and "SideNav_AccountSwitcher_Button" in sel:
+                return _VisibleEl()
+            return None
+
+        def wait_for_timeout(self, _ms):
+            state["waits"] += 1
+
+    page = _Page()
+    web_publisher._settle_login(page, web_publisher.PLATFORMS["twitter-x"], max_ms=5000)
+    assert state["waits"] == 1
+    assert web_publisher._is_logged_in(page, web_publisher.PLATFORMS["twitter-x"]) is True
 
 
 def test_window_login_detects_fresh_auth_cookies_via_probe(tmp_path, monkeypatch):
@@ -696,3 +723,151 @@ def test_window_login_cookie_written_during_navigation_is_still_fresh(tmp_path, 
                            status_file=str(status), timeout=1, headed=True)
     assert web_publisher.cmd_login_qr(args) == 0
     assert json.loads(status.read_text())["state"] == "success"
+
+
+def test_window_login_nick_read_error_does_not_mark_expired(tmp_path, monkeypatch):
+    import json
+
+    status_file = tmp_path / "twitter-x.json"
+
+    class _VisibleAnchor:
+        def is_visible(self):
+            return True
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def __init__(self):
+            self.checks = 0
+
+        def is_closed(self):
+            return False
+
+        def wait_for_selector(self, *a, **k):
+            pass
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+        def query_selector(self, sel):
+            self.checks += 1
+            # 跳过启动初检，进入窗口轮询后再命中已登录锚点
+            if self.checks >= 2 and "SideNav_AccountSwitcher_Button" in sel:
+                return _VisibleAnchor()
+            return None
+
+        def query_selector_all(self, sel):
+            raise RuntimeError("Execution context was destroyed")
+
+    class _Browser:
+        def __init__(self):
+            self.pages = [_Page()]
+
+        def cookies(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", _make_fake_playwright([_Browser()]))
+    monkeypatch.setattr(web_publisher, "_profile_dir", lambda *a, **k: tmp_path / "TwitterXProfile")
+    monkeypatch.setattr(web_publisher, "_navigate_login", lambda *a, **k: None)
+    monkeypatch.setattr(web_publisher, "_LOGIN_POLL_MS", 1)
+
+    args = SimpleNamespace(
+        platform="twitter-x", profile_base=None,
+        qr_out=str(tmp_path / "qr.png"), status_file=str(status_file),
+        timeout=3, headed=True,
+    )
+    assert web_publisher.cmd_login_qr(args) == 0
+    data = json.loads(status_file.read_text(encoding="utf-8"))
+    assert data["state"] == "success"
+
+
+def test_verify_profile_logged_in_tolerates_nick_read_error(tmp_path, monkeypatch):
+    class _VisibleAnchor:
+        def is_visible(self):
+            return True
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def query_selector(self, sel):
+            return _VisibleAnchor() if "SideNav_AccountSwitcher_Button" in sel else None
+
+        def query_selector_all(self, sel):
+            raise RuntimeError("Target closed")
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+    class _Browser:
+        pages = [_Page()]
+
+        def close(self):
+            pass
+
+    pw = SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=lambda *a, **k: _Browser()))
+    monkeypatch.setattr(web_publisher, "_navigate_login", lambda *a, **k: None)
+    monkeypatch.setattr(web_publisher, "_settle_login", lambda *a, **k: None)
+    ok, nick = web_publisher._verify_profile_logged_in(
+        pw, tmp_path / "TwitterXProfile", web_publisher.PLATFORMS["twitter-x"], "twitter-x"
+    )
+    assert ok is True and nick == ""
+
+
+def test_login_qr_default_status_path_isolated_by_persona(tmp_path, monkeypatch):
+    import json
+
+    class _VisibleAnchor:
+        def is_visible(self):
+            return True
+
+        def inner_text(self):
+            return "PersonaX"
+
+        def get_attribute(self, _name):
+            return ""
+
+    class _Page:
+        url = "https://x.com/home"
+
+        def is_closed(self):
+            return False
+
+        def wait_for_selector(self, *a, **k):
+            pass
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+        def query_selector(self, sel):
+            return _VisibleAnchor() if "SideNav_AccountSwitcher_Button" in sel else None
+
+        def query_selector_all(self, sel):
+            return [_VisibleAnchor()] if "SideNav_AccountSwitcher_Button" in sel else []
+
+    class _Browser:
+        pages = [_Page()]
+
+        def cookies(self):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setenv("EASEL_ACCOUNT_PERSONA", "测试画像甲")
+    monkeypatch.setattr(web_publisher, "data_root", lambda *_a, **_k: tmp_path)
+    monkeypatch.setattr(web_publisher, "_profile_dir", lambda *a, **k: tmp_path / "profile")
+    monkeypatch.setattr(web_publisher, "_navigate_login", lambda *a, **k: None)
+    monkeypatch.setattr("playwright.sync_api.sync_playwright", _make_fake_playwright([_Browser()]))
+
+    args = SimpleNamespace(
+        platform="twitter-x", profile_base=None, qr_out="", status_file="", timeout=3, headed=True
+    )
+    assert web_publisher.cmd_login_qr(args) == 0
+    general_status = tmp_path / "outputs" / "_login" / "twitter-x.json"
+    assert not general_status.exists(), "命名画像 CLI 默认状态文件绝不能写入通用目录"
+    scoped_status = web_publisher.account_scope.directory(tmp_path / "outputs" / "_login") / "twitter-x.json"
+    assert scoped_status.exists()
+    assert json.loads(scoped_status.read_text(encoding="utf-8"))["state"] == "success"

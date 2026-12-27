@@ -217,13 +217,11 @@ def test_incomplete_identity_does_not_stay_cached_for_ten_minutes(account_state,
     assert result["avatar"]
 
 
-@pytest.mark.parametrize("platform,internal_settle_s", [
-    ("weixin-channels", 45),
-    ("twitter-x", 20),
-])
+@pytest.mark.parametrize("platform", ["weixin-channels", "twitter-x"])
 def test_slow_platform_whoami_timeout_covers_navigation_and_settle_budget(
-    account_state, monkeypatch, platform, internal_settle_s
+    account_state, monkeypatch, platform
 ):
+    import inspect
     from importlib.util import module_from_spec, spec_from_file_location
     from pathlib import Path
     from easel.timeouts import TIMEOUT_ACCOUNT_WHOAMI_SLOW
@@ -234,7 +232,10 @@ def test_slow_platform_whoami_timeout_covers_navigation_and_settle_budget(
     spec.loader.exec_module(wp)
     cfg = wp.PLATFORMS[platform]
     nav_s = cfg.get("login_navigation_timeout_ms", 10000) / 1000
-    settle_s = cfg.get("login_settle_ms", internal_settle_s * 1000) / 1000
+    if cfg.get("profile") == "ChannelsProfile":
+        settle_s = inspect.signature(wp._settle_channels_account).parameters["max_ms"].default / 1000
+    else:
+        settle_s = cfg.get("login_settle_ms", 7000) / 1000
 
     seen = {}
     def run(*args, **kwargs):
@@ -244,4 +245,50 @@ def test_slow_platform_whoami_timeout_covers_navigation_and_settle_budget(
     monkeypatch.setattr(web.subprocess, "run", run)
     asyncio.run(web.api_account_whoami(platform, force=True))
     assert seen["timeout"] == TIMEOUT_ACCOUNT_WHOAMI_SLOW
-    assert seen["timeout"] >= nav_s + settle_s + 15
+    assert seen["timeout"] >= nav_s + settle_s + 20
+
+
+def test_hermes_publish_target_rejects_stale_or_failed_whoami_while_preserving_display_cache(
+    account_state, monkeypatch
+):
+    monkeypatch.setattr(web, "_harness_settings", lambda: {"runtime": "hermes"})
+    web._write_login_marker("twitter-x", "success")
+    now = 10_000.0
+    monkeypatch.setattr(web.time, "time", lambda: now)
+    web._WHOAMI_CACHE["twitter-x"] = (now, {"loggedIn": True, "name": "DemoX", "avatar": ""})
+    version = web._account_version("twitter-x")
+
+    # Fresh verified identity passes.
+    web._check_publish_target("twitter-x", version)
+
+    # A subsequent whoami failure (e.g. X page unsettled -> 502) keeps display cache
+    # but must block Hermes publish with the old accountVersion.
+    monkeypatch.setattr(
+        web.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout='{"loggedIn":false,"error":"not ready"}'),
+    )
+    now = 10_010.0
+    with pytest.raises(web.HTTPException) as err:
+        asyncio.run(web.api_account_whoami("twitter-x", force=True))
+    assert err.value.status_code == 502
+    assert web._WHOAMI_CACHE["twitter-x"][1]["name"] == "DemoX"
+    with pytest.raises(web.HTTPException) as blocked:
+        web._check_publish_target("twitter-x", version)
+    assert blocked.value.status_code == 409
+
+    # A fresh successful check after the failure clears the block.
+    monkeypatch.setattr(
+        web.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout='{"loggedIn":true,"name":"DemoX","avatar":""}'),
+    )
+    now = 10_020.0
+    asyncio.run(web.api_account_whoami("twitter-x", force=True))
+    web._check_publish_target("twitter-x", version)
+
+    # Once TTL expires, old cached identity cannot authorize Hermes publish.
+    now = 10_020.0 + web.WHOAMI_TTL + 1
+    with pytest.raises(web.HTTPException) as expired:
+        web._check_publish_target("twitter-x", version)
+    assert expired.value.status_code == 409

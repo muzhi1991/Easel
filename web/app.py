@@ -5728,9 +5728,16 @@ def _check_publish_target(platform, expected):
             raise HTTPException(409, '请在发布中心重新确认画像和账号')
         if not _account_logged_in(platform, LOGIN_RUNNERS[platform]):
             raise HTTPException(409, '当前画像未登录此平台，已保留草稿')
-        identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
+        cache_key = account_scope.cache_key(platform)
+        with _WHOAMI_LOCK:
+            identity = _WHOAMI_CACHE.get(cache_key)
+            failure = _WHOAMI_FAILURES.get(cache_key)
         if not identity or not identity[1].get('loggedIn') or not identity[1].get('name'):
             raise HTTPException(409, '请先核验当前绑定账号的身份')
+        if (time.time() - identity[0]) >= WHOAMI_TTL:
+            raise HTTPException(409, '账号身份核验已过期，请先重新核验当前绑定账号')
+        if failure and failure[0] >= identity[0]:
+            raise HTTPException(409, '最近一次账号身份核验未通过，请先重新核验当前绑定账号')
         if platform == 'wechat-oa' and _wechat_has_credentials():
             label = _wechat_web_account().get('name')
             if label and identity[1].get('name') != label:

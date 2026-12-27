@@ -48,9 +48,13 @@ TIMEOUT_WEB_SHUTDOWN = 10  # 托管 Web 子进程收到停止信号后的等待�
 TIMEOUT_CHANNELS_DRAFT_READY = 300  # 视频号上传转码与草稿按钮就绪
 TIMEOUT_CHANNELS_DRAFT_RESULT = 20  # 单次草稿提交的结果提示；超时不重投
 
+TIMEOUT_LOGIN_NAVIGATION_SLOW = 30    # 视频号/X 等慢平台或代理登录与身份校验导航等待
+TIMEOUT_X_LOGIN_SETTLE = 20           # X 代理冷启动 SPA 页面稳定等待
+TIMEOUT_CHANNELS_ACCOUNT_SETTLE = 45  # 视频号身份接口与页面稳定等待
+
 TIMEOUT_ACCOUNT_WHOAMI_XHS = 35     # 小红书账号身份校验
 TIMEOUT_ACCOUNT_WHOAMI_SHORT = 40   # 抖音/公众号账号身份校验
 TIMEOUT_ACCOUNT_WHOAMI = 60         # 通用 Web 平台账号身份校验
-TIMEOUT_ACCOUNT_WHOAMI_SLOW = 90    # 视频号(30s 导航 + 45s 身份等待)与 X(30s 导航 + 20s 代理页稳定)
+TIMEOUT_ACCOUNT_WHOAMI_SLOW = 95    # 视频号(30s 导航 + 45s 身份等待)与 X(30s 导航 + 20s 稳定) + 浏览器启停缓冲
 
 TIMEOUT_RUN_STORE = 5           # 本地任务账本等待 SQLite 写锁的上限

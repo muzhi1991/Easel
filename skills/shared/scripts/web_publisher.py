@@ -51,7 +51,13 @@ import login_transport
 import content_guard  # noqa: E402  出站内容安全闸门
 import platform_readback  # noqa: E402  发布读回对账（快手已接入，注册表见 _READBACK_VERIFIERS）
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from easel.timeouts import TIMEOUT_CHANNELS_DRAFT_READY, TIMEOUT_CHANNELS_DRAFT_RESULT
+from easel.timeouts import (
+    TIMEOUT_CHANNELS_ACCOUNT_SETTLE,
+    TIMEOUT_CHANNELS_DRAFT_READY,
+    TIMEOUT_CHANNELS_DRAFT_RESULT,
+    TIMEOUT_LOGIN_NAVIGATION_SLOW,
+    TIMEOUT_X_LOGIN_SETTLE,
+)
 import human_pace  # noqa: E402  人类节奏（提交前双停顿；EASEL_PACE_SKIP=1 跳过）
 
 # ── 平台配置注册表 ────────────────────────────────────────────────────
@@ -219,8 +225,8 @@ PLATFORMS: dict[str, dict] = {
         # 主页面 query_selector 根本找不到——必须截 <iframe> 元素本体（真机 2026-08 验证：得 208×208 清晰码；
         # iframe 内 img.js_qrcode_img 的 src 是相对 URL /connect/qrcode/<ticket>，非 base64，故打分裁剪那套不适用）
         "login_qr_iframe": "iframe[src*='open.weixin.qq.com/connect/qrconnect']",
-        "login_navigation_timeout_ms": 30000,
-        "login_qr_iframe_timeout_ms": 30000,
+        "login_navigation_timeout_ms": TIMEOUT_LOGIN_NAVIGATION_SLOW * 1000,
+        "login_qr_iframe_timeout_ms": TIMEOUT_LOGIN_NAVIGATION_SLOW * 1000,
         # 登录页出现该扫码 iframe = 未登录的可靠信号
         "logged_out_selector": "iframe[src*='open.weixin.qq.com/connect/qrconnect'], .login-mask",
         "whoami_url": "https://channels.weixin.qq.com",
@@ -368,8 +374,8 @@ PLATFORMS: dict[str, dict] = {
         # 没配则不加 --no-proxy-server，让 Chromium 回退系统代理（TUN/系统级 VPN 用户）。
         "needs_proxy": True,
         # 代理链路冷启动 + X 首页重，默认 10s 导航 / 7s 渲染等待太短
-        "login_navigation_timeout_ms": 30000,
-        "login_settle_ms": 20000,
+        "login_navigation_timeout_ms": TIMEOUT_LOGIN_NAVIGATION_SLOW * 1000,
+        "login_settle_ms": TIMEOUT_X_LOGIN_SETTLE * 1000,
         "login_cookie_names": ("auth_token", "ct0"),
         "login_cookie_domains": ("x.com", "twitter.com"),
         "media_optional": True,  # 纯文字推文合法；图/视频可选（取第一个媒体文件）
@@ -1510,6 +1516,7 @@ def _settle_login(page, cfg: dict, max_ms: int = 7000) -> None:
     deadline = time.time() + max_ms / 1000
     checks = [x.strip() for x in (cfg.get("login_check") or "").split(",") if x.strip()]
     out_checks = [x.strip() for x in (cfg.get("logged_out_selector") or "").split(",") if x.strip()]
+    out_hits = 0
     while time.time() < deadline:
         try:
             u = (page.url or "").lower()
@@ -1517,20 +1524,28 @@ def _settle_login(page, cfg: dict, max_ms: int = 7000) -> None:
             u = ""
         if any(m in u for m in _LOGIN_MARKERS):
             return  # 已跳到登录/验证页 → 明确未登录
-        for s in out_checks:
-            try:
-                el = page.query_selector(s)
-                if el and el.is_visible():
-                    return  # 命中可见的登出墙/登录按钮 → 明确未登录，无需傻等剩余 settle 时间
-            except Exception:
-                pass
         for s in checks:
             try:
                 el = page.query_selector(s)
                 if el and el.is_visible():
-                    return  # 命中可见的登录后元素 → 明确已登录（隐藏的外壳骨架不算，见 _is_logged_in 注释）
+                    return  # 命中可见的登录后元素 → 明确已登录（优先于瞬时登录按钮）
             except Exception:
                 pass
+        out_visible = False
+        for s in out_checks:
+            try:
+                el = page.query_selector(s)
+                if el and el.is_visible():
+                    out_visible = True
+                    break
+            except Exception:
+                pass
+        if out_visible:
+            out_hits += 1
+            if out_hits >= 2:
+                return  # 连续两轮命中可见登出墙/登录按钮 → 排除 SPA 首帧闪现后再提前退出
+        else:
+            out_hits = 0
         page.wait_for_timeout(400)
 
 
@@ -1712,6 +1727,14 @@ def _probe_logged_in(browser, cfg: dict) -> bool:
                 pass
 
 
+def _safe_visible_nick(page, cfg: dict) -> str:
+    """Best-effort 昵称提取：页面跳转/DOM 销毁/关窗异常绝不能推翻已确认的登录态。"""
+    try:
+        return _visible_account_identity(page, cfg).get("name", "")
+    except Exception:
+        return ""
+
+
 def _verify_profile_logged_in(playwright, profile: Path, cfg: dict, platform: str) -> tuple[bool, str]:
     """窗口登录写入新认证 Cookie 后若用户顺手关闭窗口，用同持久化目录做一次 headless 复核。"""
     verify_browser = None
@@ -1727,8 +1750,7 @@ def _verify_profile_logged_in(playwright, profile: Path, cfg: dict, platform: st
         )
         _settle_login(page, cfg, max_ms=cfg.get("login_settle_ms", 7000))
         if _is_logged_in(page, cfg):
-            identity = _visible_account_identity(page, cfg)
-            return True, identity.get("name", "")
+            return True, _safe_visible_nick(page, cfg)
         return False, ""
     except Exception:
         return False, ""
@@ -1756,7 +1778,7 @@ def _visible_account_identity(page, cfg: dict) -> dict:
     return _account_identity(account, page.url)
 
 
-def _settle_channels_account(page, browser, max_ms: int = 45000) -> bool:
+def _settle_channels_account(page, browser, max_ms: int = TIMEOUT_CHANNELS_ACCOUNT_SETTLE * 1000) -> bool:
     deadline = time.monotonic() + max_ms / 1000
     while time.monotonic() < deadline:
         if _authenticated_account(browser, PLATFORMS["weixin-channels"]) is not None:
@@ -1792,7 +1814,9 @@ def cmd_login_qr(a) -> int:
         _die(f"未知平台：{a.platform}（支持：{', '.join(PLATFORMS)}）")
     profile = _profile_dir(a.platform, a.profile_base)
     profile.mkdir(parents=True, exist_ok=True)
-    root = data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login"
+    root = account_scope.directory(
+        data_root(Path(__file__).resolve().parents[3]) / "outputs" / "_login"
+    )
     qr_out = Path(a.qr_out).expanduser() if a.qr_out else root / f"{a.platform}.png"
     sf = a.status_file or str(root / f"{a.platform}.json")
     timeout_s = a.timeout or 180
@@ -1851,7 +1875,7 @@ def cmd_login_qr(a) -> int:
                             break
                         matched_page = next((candidate for candidate in live_pages if _is_logged_in(candidate, cfg)), None)
                         if matched_page is not None:
-                            nick = _visible_account_identity(matched_page, cfg).get("name", "")
+                            nick = _safe_visible_nick(matched_page, cfg)
                             _close_browser_quietly(browser)
                             browser = None
                             login_state.write_status(sf, "success", nick or "登录成功")
