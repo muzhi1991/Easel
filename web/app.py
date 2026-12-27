@@ -53,10 +53,14 @@ from easel.gateway_endpoint import chat_completions_url, healthz_url, port_sourc
 from easel.openclaw_cmd import openclaw_base_cmd
 from easel.persona import (load_profile_text, persona_prefix, chat_turn_message,
                            profile_exists, valid_persona_name, _FILE_ORDER)
-from easel.timeouts import TIMEOUT_CHAT, TIMEOUT_DIRECT, TIMEOUT_PRODUCE, TIMEOUT_CHAT_MEDIA
+from easel.timeouts import (
+    TIMEOUT_ACCOUNT_WHOAMI, TIMEOUT_ACCOUNT_WHOAMI_SHORT,
+    TIMEOUT_ACCOUNT_WHOAMI_SLOW, TIMEOUT_ACCOUNT_WHOAMI_XHS,
+    TIMEOUT_CHAT, TIMEOUT_CHAT_MEDIA, TIMEOUT_DIRECT, TIMEOUT_ENV_INSPECTION,
+    TIMEOUT_PRODUCE,
+)
 from easel.manual_publish import build_package, publishing_mode
 from easel import remotion_env
-from easel.timeouts import TIMEOUT_ENV_INSPECTION
 from easel.direct_api import (DirectAPIError, SYSTEM_PROMPT, api_config, api_mode,
                               history_path, read_settings, stream_chat)
 from easel.chat_media import media_suffix
@@ -5724,9 +5728,16 @@ def _check_publish_target(platform, expected):
             raise HTTPException(409, '请在发布中心重新确认画像和账号')
         if not _account_logged_in(platform, LOGIN_RUNNERS[platform]):
             raise HTTPException(409, '当前画像未登录此平台，已保留草稿')
-        identity = _WHOAMI_CACHE.get(account_scope.cache_key(platform))
+        cache_key = account_scope.cache_key(platform)
+        with _WHOAMI_LOCK:
+            identity = _WHOAMI_CACHE.get(cache_key)
+            failure = _WHOAMI_FAILURES.get(cache_key)
         if not identity or not identity[1].get('loggedIn') or not identity[1].get('name'):
             raise HTTPException(409, '请先核验当前绑定账号的身份')
+        if (time.time() - identity[0]) >= WHOAMI_TTL:
+            raise HTTPException(409, '账号身份核验已过期，请先重新核验当前绑定账号')
+        if failure and failure[0] >= identity[0]:
+            raise HTTPException(409, '最近一次账号身份核验未通过，请先重新核验当前绑定账号')
         if platform == 'wechat-oa' and _wechat_has_credentials():
             label = _wechat_web_account().get('name')
             if label and identity[1].get('name') != label:
@@ -6108,10 +6119,16 @@ async def _check_account_whoami(platform: str, force: bool = False):
     else:
         cmd = [sys.executable, str(SHARED_SCRIPTS / 'web_publisher.py'), 'whoami',
                '--platform', cfg['wp']]
+    whoami_timeout = (
+        TIMEOUT_ACCOUNT_WHOAMI_XHS if backend == 'xhs'
+        else TIMEOUT_ACCOUNT_WHOAMI_SHORT if backend in ('douyin', 'wechat-oa')
+        else TIMEOUT_ACCOUNT_WHOAMI_SLOW if cfg.get('wp') in ('weixin-channels', 'twitter-x')
+        else TIMEOUT_ACCOUNT_WHOAMI
+    )
     try:
         proc = await asyncio.to_thread(subprocess.run, cmd, cwd=str(PROJECT_ROOT), env=_account_env(),
                                        capture_output=True, text=True, encoding='utf-8',
-                                       timeout=35 if backend == 'xhs' else 40 if backend in ('douyin', 'wechat-oa') else 60)
+                                       timeout=whoami_timeout)
     except subprocess.TimeoutExpired:
         detail = '校验超时（浏览器起不来或网络慢）'
         remember_failure(504, detail)
