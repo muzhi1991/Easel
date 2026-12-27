@@ -316,14 +316,12 @@ def test_gateway_ps1_has_configurable_bounded_start_timeout() -> None:
     """
     text = _read(GATEWAY_PS1)
     assert "$GatewayStartTimeoutSec = 120" in text
-    assert re.search(
-        r"\[int\]::TryParse\(\$env:EASEL_GATEWAY_START_TIMEOUT_SEC,\s*"
-        r"\[ref\]\$configuredTimeout\)",
-        text,
-    ), "必须从 EASEL_GATEWAY_START_TIMEOUT_SEC 读取可选覆盖值"
-    assert "$configuredTimeout -ge 15" in text
-    assert "$configuredTimeout -le 600" in text
-    assert "$GatewayStartTimeoutSec = $configuredTimeout" in text
+    assert "from easel.timeouts import gateway_start_timeout; print(gateway_start_timeout())" in text
+    assert "$GatewayStartTimeoutSec = $seconds" in text
+    assert "EASEL_GATEWAY_START_TIMEOUT_SEC" not in text
+    from easel.timeouts import gateway_start_timeout
+    for seconds in (14, 15, 600, 601):
+        assert gateway_start_timeout(str(seconds)) == (seconds if 15 <= seconds <= 600 else 120)
 
 
 def test_gateway_ps1_polls_healthz_until_ready_with_progress() -> None:
@@ -395,6 +393,7 @@ def test_setup_ps1_writes_install_report_and_reloads_changed_gateway() -> None:
     assert "Write-InstallReport" in text[text.index("Step '8/8'"):]
     gateway = text[text.index("Step '8/8'"):]
     assert "$script:OpenClawConfigChanged" in gateway
+    assert "$gw.Code -eq 3" not in gateway
     assert "$gatewayAction = 'restart'" in gateway
     assert "$gatewayAction = 'start'" in gateway
 
@@ -594,8 +593,8 @@ foreach ($suffix in @('easel-dev gateway', 'easel-test gateway', 'easel gateway-
 }
 function Get-CimInstance { @([pscustomobject]@{CommandLine='node openclaw --profile easel gateway run'}) * 2 }
 function Stop-Process { throw 'unexpected stop' }
-try { Stop-Gateway; throw 'missing refusal' } catch { if ($_ -notmatch '无法唯一确认') { throw } }
+Stop-Gateway
 """, encoding='utf-8-sig')
     result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script)],
                             capture_output=True, text=True, timeout=10)
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 3 and 'easel' in result.stdout, result.stdout + result.stderr

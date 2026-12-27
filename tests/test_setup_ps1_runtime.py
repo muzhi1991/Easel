@@ -202,28 +202,35 @@ Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject @{{changed=$scrip
 
 
 @pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
-@pytest.mark.parametrize('mode', ['empty', 'other-port', 'wrong-pid', 'changed', 'netstat-other', 'netstat-ok', 'ok'])
+@pytest.mark.parametrize('mode', ['empty', 'candidate-only', 'listener-only', 'multiple', 'other-port', 'wrong-pid', 'changed', 'netstat-other', 'netstat-ok', 'ok'])
 def test_gateway_only_stops_verified_listener(shell, mode, tmp_path):
     executable = shutil.which(shell)
     if not executable:
         pytest.skip(f'{shell} unavailable')
     source = (ROOT / 'scripts/gateway.ps1').read_text(encoding='utf-8-sig')
-    helpers = source[source.index('function Test-EaselGatewayCommand'):source.index('switch ($args[0])')]
+    helpers = source[source.index('function Test-EaselGatewayCommand'):]
     script = tmp_path / 'listener.ps1'
-    script.write_text(helpers + r"""
+    script.write_text(r"""
 $ErrorActionPreference='Stop'
 $ProfileName='easel'
 $Port=37289
-$mode=$args[0]
+$mode=$env:TEST_MODE
+$ConfigDir=$PSScriptRoot
+$GatewayStartTimeoutSec=120
+function Start-Sleep {}
+function Test-Gateway { return (Test-Path "$PSScriptRoot/started") }
+function Start-Process { Set-Content -Path "$PSScriptRoot/started" -Value "start" }
 $script:reads=0
 function Get-CimInstance {
+    if ($mode -in 'empty','listener-only') { return }
+    if ($mode -eq 'multiple') { [pscustomobject]@{ProcessId=456;CreationDate=41;CommandLine='node openclaw --profile easel gateway run'} }
     [pscustomobject]@{ProcessId=123;CreationDate=42;CommandLine='node openclaw --profile easel gateway run'}
 }
 function Get-NetTCPConnection {
     param($LocalPort, $State)
     if ($mode -like 'netstat-*') { throw 'no NetTCPIP' }
     if ($LocalPort -ne 37289 -or $State -ne 'Listen') { throw 'invalid filter' }
-    if ($mode -eq 'empty') { return }
+    if ($mode -in 'empty','candidate-only') { return }
     $script:reads++
     $owner=123
     if ($mode -eq 'wrong-pid' -or ($mode -eq 'changed' -and $script:reads -gt 1)) { $owner=234 }
@@ -239,13 +246,54 @@ function netstat.exe {
     if ($mode -eq 'netstat-ok') { '  TCP [::1]:37289 [::]:0 LISTENING 123' }
 }
 function Stop-Process { param($Id,[switch]$Force) Set-Content -Path "$PSScriptRoot/killed" -Value $Id }
-Stop-Gateway
-""", encoding='utf-8-sig')
-    r = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script), mode],
+""" + helpers, encoding='utf-8-sig')
+    r = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script), 'restart'],
+                       env=dict(os.environ, TEST_MODE=mode),
                        capture_output=True, text=True, errors='replace', timeout=15)
     killed = tmp_path / 'killed'
-    if mode in ('ok', 'netstat-ok'):
-        assert r.returncode == 0 and killed.read_text().strip() == '123', r.stderr
+    started = tmp_path / 'started'
+    if mode in ('empty', 'ok', 'netstat-ok'):
+        assert r.returncode == 0 and started.exists(), r.stdout + r.stderr
+        if mode == 'empty':
+            assert not killed.exists()
+        else:
+            assert killed.read_text().strip() == '123'
     else:
-        assert r.returncode != 0 and not killed.exists(), r.stdout + r.stderr
-        assert '37289' in r.stderr + r.stdout
+        assert r.returncode == 3 and not killed.exists() and not started.exists(), r.stdout + r.stderr
+        assert ('easel' if mode == 'multiple' else '37289') in r.stderr + r.stdout
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+def test_changed_detector_matches_quiet_and_display_paths(shell, tmp_path):
+    result = probe(shell, tmp_path, """
+$script:TuiEnabled=$false
+function Add-TuiMessage {}
+$checks=foreach ($text in @('', 'No change', "No change`r`nChanged")) {
+    $script:TuiEnabled=$false
+    $plainResult=Write-NativeOutput $text 'warning'
+    $script:TuiEnabled=$true
+    $tuiResult=Write-NativeOutput $text 'warning'
+    $quiet=Test-OpenClawConfigChanged @(Get-NormalizedLines $text)
+    @($plainResult,$tuiResult,$quiet)
+}
+Write-Output ('JSON:' + (ConvertTo-Json -Compress -InputObject $checks))
+""")
+    assert result == [True]*3 + [False]*3 + [True]*3
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'pwsh'])
+def test_gateway_reads_python_start_budget(shell, tmp_path):
+    executable = shutil.which(shell)
+    if not executable:
+        pytest.skip(f'{shell} unavailable')
+    source = (ROOT / 'scripts/gateway.ps1').read_text(encoding='utf-8-sig')
+    probe = source[source.index('function Invoke-NativeCapturePS'):source.index('function Test-EaselGatewayCommand')]
+    script = tmp_path / 'budget.ps1'
+    script.write_text(f"$ErrorActionPreference='Stop'\n$Root={ps_literal(ROOT)}\n" + probe.replace(
+        '$pyExe, $pyPre = Get-EaselPython', f'$pyExe={ps_literal(sys.executable)}\n$pyPre=@()'
+    ) + 'Write-Output "$Port/$GatewayStartTimeoutSec"', encoding='utf-8-sig')
+    for setting, expected in [('000157', 157), ('1_5', 120)]:
+        result = subprocess.run([executable, '-NoProfile', '-NonInteractive', '-File', str(script)],
+                                env=dict(os.environ, EASEL_GATEWAY_START_TIMEOUT_SEC=setting,
+                                         EASEL_GATEWAY_PORT='37289'), timeout=15, capture_output=True, text=True)
+        assert result.returncode == 0 and result.stdout.strip() == f'37289/{expected}', result

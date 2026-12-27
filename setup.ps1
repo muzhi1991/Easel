@@ -497,21 +497,23 @@ function Read-InstallLogTail([string]$Path) {
     } finally { $reader.Dispose() }
 }
 
+function Test-OpenClawConfigChanged([string[]]$Lines) {
+    # 成功但没有 stdout 时按“可能已变更”处理，避免继续使用旧配置。
+    return ($Lines.Count -eq 0 -or ($Lines | Where-Object { $_ -ne 'No change' }))
+}
+
 function Write-NativeOutput([string]$Text, [string]$Diagnostics) {
     if ($Diagnostics) {
         if ($script:TuiEnabled) { Add-TuiMessage $Diagnostics 'Yellow' }
         else { Write-Host $Diagnostics -ForegroundColor Yellow }
     }
     $lines = @(Get-NormalizedLines $Text)
-    $emitted = $false
+    $emitted = Test-OpenClawConfigChanged $lines
     foreach ($line in $lines) {
         if ($line -ne 'No change') {
             if ($script:TuiEnabled) { Add-TuiMessage $line 'Cyan' } else { Write-Host $line }
-            $emitted = $true
         }
     }
-    # 成功但没有 stdout 时按“可能已变更”处理，确保运行中的 Gateway 不会继续使用旧配置。
-    if ($lines.Count -eq 0) { $emitted = $true }
     if ($script:TuiEnabled -and $emitted -and $script:CurrentStepIndex) { Render-TuiProgress $script:CurrentStepSubtitle }
     return $emitted
 }
@@ -1004,7 +1006,7 @@ function Set-OpenClawConfigQuiet([string]$Key, $Value, [switch]$Json) {
     if ($Json) { $arguments += '--strict-json' }
     $result = Invoke-OpenClawRaw $arguments
     $quietLines = @(Get-NormalizedLines $result.Stdout)
-    if ($result.Ok -and ($quietLines.Count -eq 0 -or ($quietLines | Where-Object { $_ -ne 'No change' }))) { $script:OpenClawConfigChanged = $true }
+    if ($result.Ok -and (Test-OpenClawConfigChanged $quietLines)) { $script:OpenClawConfigChanged = $true }
     return $result.Ok
 }
 
@@ -1483,11 +1485,6 @@ if ($script:OpenClawConfigChanged) {
 }
 $gw = Invoke-NativeCapture 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
     (Join-Path $Root 'scripts\gateway.ps1'), $gatewayAction)
-if ($gatewayAction -eq 'restart' -and $gw.Code -eq 3) {
-    $gatewayAction = 'start'
-    $gw = Invoke-NativeCapture 'powershell' @('-NoProfile','-ExecutionPolicy','Bypass','-File',
-        (Join-Path $Root 'scripts\gateway.ps1'), $gatewayAction)
-}
 [void](Write-NativeOutput $gw.Stdout $gw.Stderr)
 # 降级而非中断：gateway 随时可以重启，没理由让一次十几分钟的安装在最后一步作废。
 if (-not $gw.Ok) {

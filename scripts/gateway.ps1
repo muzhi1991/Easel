@@ -55,6 +55,8 @@ try {
     $env:PYTHONPATH = $Root
     $probe = Invoke-NativeCapturePS $pyExe ($pyPre + @('-c',
         'from easel.gateway_endpoint import resolve_gateway_port as p; print(p())'))
+    $budget = Invoke-NativeCapturePS $pyExe ($pyPre + @('-c',
+        'from easel.timeouts import gateway_start_timeout; print(gateway_start_timeout())'))
 } finally {
     [Console]::OutputEncoding = $prevEnc
     $env:PYTHONPATH = $prevPyPath
@@ -80,11 +82,9 @@ function Test-Gateway {
 # OpenClaw 在 Windows 首次启动时还要加载插件、检查 agent 状态，冷启动可能超过一分钟。
 # 允许部署者按机器性能调整等待上限；避免安装器在网关仍在正常启动时过早报失败。
 $GatewayStartTimeoutSec = 120
-$configuredTimeout = 0
-if ($env:EASEL_GATEWAY_START_TIMEOUT_SEC -cmatch '^[0-9]+$' -and
-    [int]::TryParse($env:EASEL_GATEWAY_START_TIMEOUT_SEC, [ref]$configuredTimeout) -and
-    $configuredTimeout -ge 15 -and $configuredTimeout -le 600) {
-    $GatewayStartTimeoutSec = $configuredTimeout
+$seconds = 0
+if ($budget.Ok -and [int]::TryParse($budget.Output.Trim(), [ref]$seconds) -and $seconds -gt 0) {
+    $GatewayStartTimeoutSec = $seconds
 }
 
 function Test-EaselGatewayCommand([string]$CommandLine) {
@@ -113,7 +113,10 @@ function Get-GatewayListenerIds {
     } catch {
         # Match only the local endpoint, including bracketed IPv6.
         $rows = @(netstat.exe -ano)
-        if ($LASTEXITCODE -ne 0) { throw "[easel] 无法查询端口 $Port 的监听进程，已取消停止。" }
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "[easel] 无法查询端口 $Port 的监听进程，已取消停止。"
+            exit 3
+        }
         $owners = foreach ($row in $rows) {
             if ($row -match "^\s*TCP\s+\S+:$Port\s+\S+\s+LISTENING\s+(\d+)\s*$") {
                 [int]$matches[1]
@@ -126,24 +129,26 @@ function Get-GatewayListenerIds {
 function Stop-Gateway {
     $candidates = @(Get-GatewayProcess)
     if ($candidates.Count -gt 1) {
-        throw "[easel] 无法唯一确认 $ProfileName 的 Gateway 进程，已取消强制停止，请手动核对。"
+        Write-Warning "[easel] 无法唯一确认 $ProfileName 的 Gateway 进程，已取消强制停止，请手动核对。"
+        exit 3
     }
     $owners = @(Get-GatewayListenerIds)
     if (!$candidates.Count -and !$owners.Count) {
-        # A fresh install can start separately, without attempting a kill.
-        Write-Warning "[easel] 端口 $Port 没有可确认的 Gateway 监听进程，未停止任何进程。"
-        exit 3
+        Write-Host "[easel] 网关当前未运行（端口 $Port）。"
+        return
     }
     $target = $candidates[0]
     if (!$target -or $owners.Count -ne 1 -or $owners[0] -ne $target.ProcessId) {
-        throw "[easel] 无法确认 $ProfileName 的 Gateway 正在监听端口 $Port，已取消停止。"
+        Write-Warning "[easel] 无法确认 $ProfileName 的 Gateway 正在监听端口 $Port，已取消停止。"
+        exit 3
     }
     $current = Get-CimInstance Win32_Process -Filter "ProcessId = $($target.ProcessId)"
     $owners = @(Get-GatewayListenerIds)
     if (!$current -or !$target.CreationDate -or $current.CreationDate -ne $target.CreationDate -or
         $current.CommandLine -cne $target.CommandLine -or $current.ProcessId -ne $target.ProcessId -or
         $owners.Count -ne 1 -or $owners[0] -ne $target.ProcessId) {
-        throw "[easel] Gateway 进程或端口 $Port 的监听归属已变化，已取消停止。"
+        Write-Warning "[easel] Gateway 进程或端口 $Port 的监听归属已变化，已取消停止。"
+        exit 3
     }
     Stop-Process -Id $target.ProcessId -Force
     Write-Host '[easel] Gateway stopped'
