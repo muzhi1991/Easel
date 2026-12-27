@@ -315,6 +315,7 @@ export default function App() {
       .filter(s => s.source === 'server' && s.revision).map(s => [s.id, s.revision]));
     const incoming = await loadSharedSessions(background);
     if (!incoming) return;
+    setHistoryReady(true);
     setHistoryVerified(true);
     setHistoryError('');
     setSessions((prev) => {
@@ -342,7 +343,6 @@ export default function App() {
       }
       try {
         await refreshShared(undefined, cached);
-        if (!cancelled) setHistoryReady(true);
       } catch (error) { if (!cancelled) reportHistoryError(error); }
     };
     void initialize();
@@ -351,8 +351,10 @@ export default function App() {
     return () => { cancelled = true; window.removeEventListener('easel-retry-history', retry); };
   }, [refreshShared, reportHistoryError]);
 
+  // A failed cold start has no cached history, but still needs automatic retries.
+  const canPoll = historyReady || !!historyError;
   useEffect(() => {
-    if (!historyReady) return;
+    if (!canPoll) return;
     const refresh = (background = false) => {
       // A transient page failure after closing a panel has no visible retry button.
       if (finishingStreams.current.size) setMessageErrors(prev => {
@@ -369,7 +371,7 @@ export default function App() {
     window.addEventListener('online', onFocus);
     document.addEventListener('visibilitychange', onVisible);
     return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); window.removeEventListener('online', onFocus); document.removeEventListener('visibilitychange', onVisible); };
-  }, [historyReady, refreshShared, reportHistoryError]);
+  }, [canPoll, refreshShared, reportHistoryError]);
 
   const loadMessages = useCallback(async (id: string, older = false) => {
     let current = sessionsRef.current.find((s) => s.id === id);

@@ -254,6 +254,7 @@ def slow_list_check(browser, url):
     page.set_default_timeout(9000)
     pending = []
     slow = False
+    stalled = []
 
     def summary(revision):
         return dict(id='shared_slow', title=f'Slow list {revision}', created=1, source='server',
@@ -262,7 +263,9 @@ def slow_list_check(browser, url):
     def api(route):
         path = urlparse(route.request.url).path
         if path == '/api/conversations':
-            if slow:
+            if not stalled:
+                stalled.append(route)  # Never answer the first, uncached GET.
+            elif slow:
                 pending.append(route)
             else:
                 route.fulfill(json=[summary(1)])
@@ -275,7 +278,12 @@ def slow_list_check(browser, url):
 
     context.route('**/api/**', api)
     page.goto(url, wait_until='domcontentloaded')
+    timeout = page.get_by_text('会话列表请求超时', exact=False)
+    timeout.wait_for(timeout=19000)
     page.locator('.session-item-title', has_text='Slow list 1').wait_for()
+    timeout.wait_for(state='hidden')
+    assert stalled[0].request.failure, 'hung GET was not aborted'
+    stalled[0].abort()  # Release Playwright's route after the browser cancelled it.
     slow = True
     with page.expect_request('**/api/conversations'):
         page.reload(wait_until='domcontentloaded')
@@ -300,7 +308,7 @@ def slow_list_check(browser, url):
         })""")
         assert cached['revision'] == revision and cached['title'] == f'Slow list {revision}'
     context.close()
-    print('two consecutive 6s lists / verified React state / native IndexedDB: PASS')
+    print('cold timeout recovery / two consecutive 6s lists / verified React state / native IndexedDB: PASS')
 
 
 def update_check(browser):

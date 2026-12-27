@@ -4,9 +4,9 @@ import { loadSessions, MIGRATED_KEY } from './store';
 import { cacheSummaries, cacheMessagePage, removeCachedSession, readCachedSummaries } from './historyCache';
 
 const base = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/$/, '');
-async function request<T>(path = '', method = 'GET', body?: unknown): Promise<T> {
+async function request<T>(path = '', method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(`${base}/api/conversations${path}`, {
-    cache: 'no-store', method, headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store', method, signal, headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) {
@@ -24,7 +24,20 @@ let listSequence = 0;
 let pendingList: number | undefined;
 export function invalidateSharedLists() { listSequence++; }
 
-export const loadSharedSessions = async (background = false) => {
+async function fetchSummaries(timeoutMs: number) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await request<Omit<ChatSession, 'messages'>[]>('', 'GET', undefined, controller.signal);
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('会话列表请求超时，正在自动重试。');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export const loadSharedSessions = async (background = false, timeoutMs = 15_000) => {
   // A timer tick cannot supersede a valid slow list. Explicit refreshes and
   // writes can still invalidate it without waiting for an obsolete response.
   if (background && pendingList === listSequence) return null;
@@ -33,7 +46,7 @@ export const loadSharedSessions = async (background = false) => {
   try {
     const known = await readCachedSummaries();
     if (sequence !== listSequence) return null;
-    const summaries = (await request<Omit<ChatSession, 'messages'>[]>()).map(summarySession);
+    const summaries = (await fetchSummaries(timeoutMs)).map(summarySession);
     if (sequence !== listSequence) return null;
     await cacheSummaries(summaries, true, new Map(known.map(s => [s.id, s.revision])));
     return sequence === listSequence ? summaries : null;

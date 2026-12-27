@@ -26,7 +26,7 @@ async function refresh(current, incoming, streaming = false) {
   let result;
   const context = {
     mergeSessionSummary: history.mergeSessionSummary,
-    setHistoryVerified: () => {}, setHistoryError: () => {},
+    setHistoryReady: () => {}, setHistoryVerified: () => {}, setHistoryError: () => {},
     sessionsRef: { current }, historyBusy: { current: new Set() },
     streamCtl: { current: streaming ? { shared_test: {} } : {} },
     loadSharedSessions: async () => structuredClone(incoming.map(summary)), loadSessions: () => [],
@@ -126,7 +126,7 @@ test('list absence cannot remove sessions persisted or advanced while the reques
     const context = {
       mergeSessionSummary: history.mergeSessionSummary, useCallback: fn => fn,
       sessionsRef: { current: [before] }, historyBusy: { current: new Set() }, streamCtl: { current: {} },
-      setHistoryVerified() {}, setHistoryError() {}, loadSessions: () => [],
+      setHistoryReady() {}, setHistoryVerified() {}, setHistoryError() {}, loadSessions: () => [],
       loadSharedSessions: () => new Promise(resolve => { release = resolve; }),
       setSessions: updater => { result = updater([current]); },
     };

@@ -278,7 +278,7 @@ test('legacy side actions do not open dialogs or touch storage, history or remot
 test('a late list cannot supersede a newer list in React or the summary cache', async () => {
   const api = {}, saved = [], pending = [];
   runInNewContext(compile(read('lib/sharedSessions.ts')), {
-    exports: api, window: { location: { pathname: '/' } },
+    exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
     require: id => id === './sessionHistory' ? history : {
       readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
     },
@@ -299,7 +299,7 @@ test('a late list cannot supersede a newer list in React or the summary cache', 
 test('timer ticks skip valid lists but do not block a fresh list after a shared write', async () => {
   const api = {}, saved = [], pending = [];
   runInNewContext(compile(read('lib/sharedSessions.ts')), {
-    exports: api, window: { location: { pathname: '/' } },
+    exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
     require: id => id === './sessionHistory' ? history : {
       readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
     },
@@ -320,4 +320,26 @@ test('timer ticks skip valid lists but do not block a fresh list after a shared 
   pending[1]([parent]);
   assert.equal((await fresh)[0].revision, parent.revision);
   assert.equal(saved.length, 1);
+});
+
+test('timeout aborts a stuck list and frees the next background poll to update the cache', async () => {
+  const api = {}, saved = [];
+  let first;
+  runInNewContext(compile(read('lib/sharedSessions.ts')), {
+    exports: api, AbortController, setTimeout, clearTimeout, window: { location: { pathname: '/' } },
+    require: id => id === './sessionHistory' ? history : {
+      readCachedSummaries: async () => [], cacheSummaries: rows => saved.push(rows),
+    },
+    fetch: async (_, {signal}) => {
+      if (first) return {ok: true, json: async () => [parent]};
+      first = signal;
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    },
+  });
+  await assert.rejects(api.loadSharedSessions(true, 25), /会话列表请求超时/);
+  assert.equal(first.aborted, true);
+  assert.equal(saved.length, 0);
+  const fresh = await api.loadSharedSessions(true);
+  assert.equal(fresh[0].id, parent.id);
+  assert.deepEqual(saved, [fresh]);
 });
