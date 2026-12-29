@@ -750,8 +750,16 @@ def cmd_publish(a):
     from playwright.sync_api import sync_playwright
     import time as _t
     out = {"success": False, "media_id": "", "error": None}
+    import wechat_cover
     html = Path(a.html).read_text(encoding="utf-8")
     title = a.title[:64]
+    try:
+        cover = Path(wechat_cover.prepare(a.html, title, a.cover, wechat_cover.html_images(html),
+                                          allow_body=a.allow_body_cover, resolve=resolve_content_image))
+    except (OSError, ValueError) as exc:
+        out["error"] = f"公众号封面检查失败：{exc}"
+        print(json.dumps(out, ensure_ascii=False))
+        return 1
     digest = (a.digest or "")[:120]
     author = a.author or ""
     with sync_playwright() as p:
@@ -783,8 +791,7 @@ def cmd_publish(a):
                     return {"_raw": rr.text()[:200]}
 
             # 1) 上传封面为永久素材
-            cover = Path(a.cover)
-            up = _upload_material(cover, "image/jpeg")
+            up = _upload_material(cover, "image/png" if cover.suffix.lower() == ".png" else "image/jpeg")
             content = up.get("content")
             if isinstance(content, str):
                 thumb_media_id = content            # filetransfer 直接返回 media_id 字符串
@@ -951,7 +958,8 @@ def main():
 
     pp = sub.add_parser("publish"); common(pp)
     pp.add_argument("--html", required=True, help="已排版的公众号 HTML 文件")
-    pp.add_argument("--cover", required=True, help="封面图路径")
+    pp.add_argument("--cover", help="独立横版封面，省略时生成标题卡")
+    pp.add_argument("--allow-body-cover", action="store_true", help="明确指定复用正文图时允许原图比例")
     pp.add_argument("--title", required=True)
     pp.add_argument("--digest", default="")
     pp.add_argument("--author", default="")

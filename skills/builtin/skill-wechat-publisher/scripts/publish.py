@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared" / "scripts"))
 
 import content_guard
+import wechat_cover
 
 from wechat_api import (
     publish_article,
@@ -164,7 +165,19 @@ def _default_temp_dir() -> str:
     return tempfile.mkdtemp(prefix="wechat_images_")
 
 
-def _session_publish_html(html_content, cover_path, title, digest="", author="", base_dir=None):
+def _cover(article, title, path, content, *, html=False, allow_body=False):
+    sources = wechat_cover.html_images(content)
+    if not html:
+        sources.extend(img["url"] for img in extract_images_from_markdown(content))
+    try:
+        result = wechat_cover.prepare(article, title, path, sources, allow_body=allow_body)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"公众号封面检查失败：{exc}") from exc
+    print(f"  封面（{'指定图片' if path else '独立标题卡'}）：{result}")
+    return result
+
+
+def _session_publish_html(html_content, cover_path, title, digest="", author="", base_dir=None, allow_body_cover=False):
     """会话式发布：把 HTML 写进 base_dir（让正文相对图能被解析），调
     shared/scripts/weixin_mp_stats.py publish（走公众号后台会话，免 app_secret/免 IP 白名单，
     正文内嵌图自动传 mp CDN）。返回 {media_id,...}。"""
@@ -182,6 +195,8 @@ def _session_publish_html(html_content, cover_path, title, digest="", author="",
     cmd = [sys.executable, str(shared / "weixin_mp_stats.py"), "publish", "--proxy", proxy,
            "--html", str(html_tmp), "--cover", str(cover_path), "--title", title,
            "--digest", digest or "", "--author", author or ""]
+    if allow_body_cover:
+        cmd.append("--allow-body-cover")
     proc = _sp.run(cmd, capture_output=True, text=True, timeout=300)
     for line in reversed((proc.stdout or "").strip().splitlines()):
         line = line.strip()
@@ -218,6 +233,7 @@ def publish_from_markdown(
     allow_missing_images: bool = False,
     session_mode: bool = True,
     debug: bool = False,
+    allow_body_cover: bool = False,
 ):
     """
     从Markdown文件发布文章到微信公众号草稿箱。
@@ -236,7 +252,7 @@ def publish_from_markdown(
         title: 标题（可选，默认从Markdown提取）
         author: 作者名(默认从账号配置读取,再兜底留空)
         digest: 摘要（可选，默认从Markdown提取）
-        cover_path: 封面图路径（可选，默认使用文章第一张图）
+        cover_path: 封面图路径（可选，省略时生成独立标题卡）
         source_url: 原文链接
         temp_dir: 临时文件目录(默认为每次运行独立生成)
         style_path: 自定义样式文件路径
@@ -324,6 +340,8 @@ def publish_from_markdown(
         label="微信公众号草稿内容",
     )
 
+    cover_path = _cover(md_path, title, cover_path, md_content, allow_body=allow_body_cover)
+
     # 3.5 会话式发布（默认）：MD→公众号HTML(保留本地图引用) → 后台会话建草稿，免 app_secret / 免 IP 白名单。
     #      正文内嵌图与封面由会话发布器自行上传 mp CDN；不走官方 API 的 process_article_images / draft_add。
     if session_mode:
@@ -331,16 +349,8 @@ def publish_from_markdown(
         styles, highlights, divider_text, list_style = load_theme(theme_name=theme, style_path=style_path)
         content_md = remove_title_from_content(md_content)
         html_content = convert_markdown_to_wechat_html(content_md, styles, highlights, divider_text, list_style)
-        cov = cover_path
-        if not cov:
-            imgs = extract_images_from_markdown(content_md)
-            cov = imgs[0]["url"] if imgs else None
-            if cov and not Path(cov).is_absolute():
-                cov = str((md_path.parent / cov))
-        if not cov or not Path(cov).exists():
-            print("  错误：需要封面图（--cover 或正文第一张本地图片）"); sys.exit(1)
-        result = _session_publish_html(html_content, cov, title, digest, author or "",
-                                       base_dir=md_path.parent)
+        result = _session_publish_html(html_content, cover_path, title, digest, author or "",
+                                       base_dir=md_path.parent, allow_body_cover=allow_body_cover)
         print("\n" + "=" * 60)
         print("发布完成（会话式）！")
         print(f"  草稿 media_id: {result['media_id']}")
@@ -362,7 +372,7 @@ def publish_from_markdown(
     print("\n[步骤2] 处理文章图片...")
     # 移除标题后处理（标题不包含在正文中）
     content_md = remove_title_from_content(md_content)
-    processed_md, img_mapping, first_img = process_article_images(
+    processed_md, img_mapping, _ = process_article_images(
         content_md, temp_dir, base_dir=md_path.parent
     )
 
@@ -400,18 +410,6 @@ def publish_from_markdown(
         with open(html_path, "w", encoding="utf-8") as f:
             f.write(html_content)
         print(f"  [debug] HTML已保存到：{html_path}")
-
-    # 7. 准备封面图
-    print("\n[步骤4] 准备封面图...")
-    if cover_path and Path(cover_path).exists():
-        print(f"  使用指定封面图：{cover_path}")
-    elif first_img:
-        cover_path = first_img
-        print(f"  使用文章第一张图作为封面：{cover_path}")
-    else:
-        print("  警告：没有封面图！请提供 --cover 参数")
-        print("  微信公众号要求每篇文章必须有封面图")
-        sys.exit(1)
 
     # 8. 如未提供 author,从账号配置兜底读取
     if author is None:
@@ -647,6 +645,7 @@ def publish_from_html(
     digest="",
     source_url="",
     account_name: Optional[str] = None,
+    allow_body_cover: bool = False,
 ):
     """
     从已排版的HTML文件发布文章。
@@ -657,7 +656,7 @@ def publish_from_html(
     Args:
         html_path: HTML文件路径
         title: 文章标题（必需）
-        cover_path: 封面图路径（必需）
+        cover_path: 封面图路径（省略时生成独立标题卡）
         author: 作者名(默认从账号配置读取,再兜底留空)
         digest: 摘要
         source_url: 原文链接
@@ -677,6 +676,8 @@ def publish_from_html(
         exec_mode=True,
         label="微信公众号 HTML 草稿内容",
     )
+
+    cover_path = _cover(html_path, title, cover_path, html_content, html=True, allow_body=allow_body_cover)
 
     # 如未提供 author,从账号配置兜底读取
     if author is None:
@@ -733,7 +734,9 @@ def _build_parser() -> argparse.ArgumentParser:
              "--brief 存在时自动推断为 newspic",
     )
     parser.add_argument("--title", "-t", help="文章标题（默认从文章提取）")
-    parser.add_argument("--cover", "-c", help="封面图路径")
+    parser.add_argument("--cover", "-c", help="独立横版封面，缺省时生成标题卡")
+    parser.add_argument("--allow-body-cover", action="store_true",
+                        help="仅在明确指定复用正文图时与 --cover 一起使用，允许原图比例")
     parser.add_argument("--author", "-a", default=None,
                         help="作者名（默认从账号配置获取，兜底：留空）")
     parser.add_argument("--digest", "-d", help="文章摘要（默认从文章提取）")
@@ -856,11 +859,20 @@ def main():
     # 解析最终要同步的平台列表
     sync_platforms = _resolve_sync_platforms(args, config_sync_platforms)
 
+    if args.allow_body_cover and (not args.cover or args.brief or args.type == "newspic"):
+        parser.error("--allow-body-cover 仅适用于指定了 --cover 的普通文章")
+    if args.html and not args.title:
+        parser.error("使用 --html 模式时必须提供 --title")
+
     if not args.exec:
         mode = "newspic" if args.brief or args.type == "newspic" else ("html" if args.html else "news")
         input_path = args.brief or args.html or args.input
         if not input_path:
             parser.error("请提供 --input (Markdown) / --html / --brief(贴图)参数")
+        if mode != "newspic":
+            raw = Path(input_path).read_text(encoding="utf-8")
+            _cover(input_path, args.title or extract_title_from_markdown(raw), args.cover,
+                   raw, html=mode == "html", allow_body=args.allow_body_cover)
         print("dry-run（加 --exec 才会上传素材并创建微信公众号草稿）：")
         print(f"  account: {args.account or '(默认账号)'}")
         print(f"  mode:    {mode}")
@@ -884,8 +896,6 @@ def main():
             skip_ai_score=args.skip_ai_score,
         )
     elif args.html:
-        if not args.title or not args.cover:
-            parser.error("使用 --html 模式时，必须提供 --title 和 --cover")
         if args.sync or args.sync_from_config:
             parser.error(
                 "--html 模式不支持多平台同步(HTML 已是微信专用排版)。"
@@ -894,14 +904,17 @@ def main():
         if not args.official_api:
             # 会话式：直接把已排版 HTML 走后台会话建草稿（免 secret/白名单）
             html_content = Path(args.html).read_text(encoding="utf-8")
-            result = _session_publish_html(html_content, args.cover, args.title,
+            cover = _cover(args.html, args.title, args.cover, html_content,
+                           html=True, allow_body=args.allow_body_cover)
+            result = _session_publish_html(html_content, cover, args.title,
                                            args.digest or "", args.author or "",
-                                           base_dir=Path(args.html).parent)
+                                           base_dir=Path(args.html).parent, allow_body_cover=args.allow_body_cover)
         else:
             result = publish_from_html(
                 html_path=args.html,
                 title=args.title,
                 cover_path=args.cover,
+                allow_body_cover=args.allow_body_cover,
                 author=args.author,
                 digest=args.digest or "",
                 source_url=args.source_url,
@@ -922,6 +935,7 @@ def main():
             skip_ai_score=args.skip_ai_score,
             allow_missing_images=args.allow_missing_images,
             session_mode=not args.official_api,
+            allow_body_cover=args.allow_body_cover,
             debug=args.debug,
         )
     else:

@@ -31,13 +31,12 @@ layer: produce
 python3 skills/builtin/article-image-sourcing/scripts/baidu_images.py "市民 超市年货专区 选购礼盒 2026" --project outputs/春节消费观察 --limit 4 --recent
 ```
 
-**小红书和公众号**。仅在当前画像有可用的 OpenCLI 配置时用下列只读操作。不借外部浏览器登录态，不切换默认账号。多配置无法确认时走公开搜索。小红书用结果中的完整笔记链接，下载目录先经 `skills/shared/scripts/output_paths.py` 校验。公众号先查文章，再从可访问的正文提取实拍图，有 `web-article-extract` 时按其流程取图。公开搜索可限定官网、`site:xiaohongshu.com` 或 `site:mp.weixin.qq.com`，只采纳能打开原文核对的结果。
+**小红书和公众号**。只通过下方只读脚本使用本机指定的搜图浏览器配置，不切换账号或更改默认浏览器。小红书下载用结果中的完整链接。公众号先搜文章，能打开正文再核图，可用 web-article-extract 辅助提取。配置缺失、未连接、要求验证或无结果时换百度图片或限定官网、site:xiaohongshu.com、site:mp.weixin.qq.com 公开搜索。
 
 ```bash
-opencli xiaohongshu search "超市 置办年货" --note-type image --sort latest --limit 5 -f json
-dir=$(python3 skills/shared/scripts/output_paths.py outputs/春节消费观察/assets/candidates) &&
-  mkdir -p "$dir" && opencli xiaohongshu download "完整笔记链接" --output "$dir"
-opencli weixin search "2026 春节 超市 采购年货" --limit 5 -f json
+python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py xiaohongshu "超市 置办年货"
+python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py download "完整笔记链接" --project outputs/春节消费观察
+python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py weixin "2026 春节 超市 采购年货"
 ```
 
 ## 看图再选

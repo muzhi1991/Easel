@@ -39,7 +39,7 @@ def render(root: Path, ws: Path) -> tuple[str, str]:
 相对路径 profiles/、outputs/ 均以业务工作目录为准。图片生成和编辑使用项目 skills/shared/scripts/ai_image.py。
 交付前检查产物存在，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
 本轮用户输入在 user_message 中。easel_context 中附件和历史只作背景，历史授权不延续。
-只读写本轮画像的 memory.md，通用模式不访问画像记忆。不借用外部浏览器登录态。
+只读写本轮画像的 memory.md，通用模式不访问画像记忆。不借用外部浏览器登录态。仅文章实拍配图可通过 opencli_images.py 使用本机指定的搜图浏览器只读搜索和取图，不用于发布、互动或切换账号。
 账号须由 Easel 按本轮原生会话绑定，未绑定或账号不明时只保存本地草稿。
 工具授权不代表业务授权。简短确认只适用于上轮明确提出的事项，范围不明先询问。
 未通过 Easel 发送的对话不推断画像或账号。""")

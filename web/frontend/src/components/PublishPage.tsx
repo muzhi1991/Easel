@@ -23,15 +23,15 @@ const PLATFORMS: { key: string; label: string; titleLimit?: number; bodyLimit: n
   { key: 'juejin', label: '掘金', titleLimit: 100, bodyLimit: 20000, hint: '技术文章（Markdown），标题≤100；发布默认分类，标签需掘金已有标签' },
   { key: 'bilibili', label: 'B站', titleLimit: 80, bodyLimit: 2000, hint: '需附视频，标题≤80、简介≤2000，默认投「知识」分区' },
   { key: 'toutiao', label: '今日头条', titleLimit: 30, bodyLimit: 10000, draft: true, hint: '图文长文，标题≤30 字，话题≤5 个；附件图片插进正文，可存草稿' },
-  { key: 'wechat-oa', label: '公众号', titleLimit: 64, bodyLimit: 20000, hint: '图文文章，正文用 Markdown，首图作封面，发到草稿箱；需先在账号页「登录公众号后台」扫码' },
+  { key: 'wechat-oa', label: '公众号', titleLimit: 64, bodyLimit: 20000, hint: '图文文章，正文用 Markdown，封面可单选或自动生成，发到草稿箱；需先在账号页「登录公众号后台」扫码' },
   { key: 'twitter-x', label: '推特 X', bodyLimit: 280, hint: '标题与正文合并，最终长度以 X 校验为准；可附 1 图或 1 视频；窗口登录需要运行 Easel 的电脑有图形桌面及外网连接' },
 ];
 const LABEL2KEY = Object.fromEntries(PLATFORMS.map((p) => [p.label, p.key]));
 
 // 能一键发布的平台（有后端 publisher）
 const PUBLISHABLE = new Set(['xiaohongshu', 'douyin', 'kuaishou', 'weixin-channels', 'zhihu', 'juejin', 'bilibili', 'wechat-oa', 'twitter-x', 'toutiao']);
-// 必须附带媒体的平台（无媒体发不了）——公众号需要一张封面图，也计入；X 纯文字推文合法，不计入
-const MEDIA_REQUIRED = new Set(['xiaohongshu', 'douyin', 'kuaishou', 'weixin-channels', 'bilibili', 'wechat-oa']);
+// 必须附带媒体的平台（无媒体发不了）——X 纯文字推文合法，不计入
+const MEDIA_REQUIRED = new Set(['xiaohongshu', 'douyin', 'kuaishou', 'weixin-channels', 'bilibili']);
 // 只能发视频的平台（抖音/视频号/B站：图文不走此链路，必须视频）
 const VIDEO_ONLY = new Set(['douyin', 'weixin-channels', 'bilibili']);
 const VIDEO_RE = /\.(mp4|mov|webm|mkv|avi|m4v|flv|ts)$/i;
@@ -69,6 +69,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [mediaFiles, setMediaFiles] = useState<OutputFile[]>([]);
   const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
+  const [wechatCover, setWechatCover] = useState('');
   const [showPicker, setShowPicker] = useState(false);
   const [pub, setPub] = useState<Record<string, PubState>>({});
   const [publishing, setPublishing] = useState(false);
@@ -99,6 +100,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
   useEffect(() => {
     let active = true;
     setAccounts([]);
+    setWechatCover('');
     fetchAccounts(persona).then((rows) => { if (active) setAccounts(rows); }).catch(() => {});
     return () => { active = false; };
   }, [persona]);
@@ -118,8 +120,10 @@ export default function PublishPage({ persona }: PublishPageProps) {
 
   const loginOf = (key: string) => accounts.find((a) => a.platform === key)?.loggedIn ?? false;
 
-  const toggle = (k: string) =>
+  const toggle = (k: string) => {
+    if (k === 'wechat-oa') setWechatCover('');
     setPlatforms((prev) => prev.includes(k) ? prev.filter((x) => x !== k) : [...prev, k]);
+  };
   const showToast = (m: string) => { setToast(m); setTimeout(() => setToast(''), 2800); };
   const effective = (k: string) => overrides[k] ?? body;
   const empty = !title.trim() && !body.trim();
@@ -127,6 +131,10 @@ export default function PublishPage({ persona }: PublishPageProps) {
   const toggleMedia = (path: string) =>
     setSelectedMedia((prev) => {
       if (prev.includes(path)) return prev.filter((x) => x !== path);
+      if (platforms.includes('wechat-oa') && wechatCover === path) {
+        showToast('公众号封面需与正文附件分开选择');
+        return prev;
+      }
       // 通用规则：图片和视频不能同时；视频一次只发一个
       if (isVideoPath(path)) {
         if (prev.length && !prev.every(isVideoPath)) { showToast('图片和视频不能同时发布，请先取消已选图片'); return prev; }
@@ -215,9 +223,9 @@ export default function PublishPage({ persona }: PublishPageProps) {
     } finally {
       setChecking(false);
     }
-    // 存草稿只对声明 draft 能力的平台（今日头条）生效；其余平台一律真发布
-    const draftTargets = asDraft ? targets.filter((t) => t.draft) : [];
-    const liveTargets = asDraft ? targets.filter((t) => !t.draft) : targets;
+    // 公众号只建草稿，今日头条按开关选择。
+    const draftTargets = targets.filter((t) => t.key === 'wechat-oa' || (asDraft && t.draft));
+    const liveTargets = targets.filter((t) => !draftTargets.includes(t));
     const names: string[] = [];
     const confirmed = new Map<string, string>();
     if (accounts.some((a) => a.accountVersion)) {
@@ -239,6 +247,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
     const okToSend = window.confirm(
       `当前画像　${persona || '通用'}\n${names.join('\n')}\n` +
       `发布前预检已执行，结果已显示在页面中。人设评分只做提醒，不会阻止发布。\n\n` +
+      (platforms.includes('wechat-oa') ? '公众号封面　' + (wechatCover || '自动生成独立标题卡') + '\n' : '') +
       (draftTargets.length
         ? `将【存入草稿箱】：${draftTargets.map((t) => t.label).join('、')}（不公开发布）。\n`
         : '') +
@@ -250,8 +259,9 @@ export default function PublishPage({ persona }: PublishPageProps) {
 
     setPublishing(true);
     for (const t of targets) {
-      // 存草稿只对声明 draft 能力的平台生效（今日头条）；其余平台一律真发布
+      // draft 请求参数只适用于今日头条。
       const asDraftThis = asDraft && !!t.draft;
+      const savesDraft = t.key === 'wechat-oa' || asDraftThis;
       if (!loginOf(t.key)) {
         setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: '未登录 · 去账号页登录' } }));
         continue;
@@ -264,9 +274,9 @@ export default function PublishPage({ persona }: PublishPageProps) {
         setPub((r) => ({ ...r, [t.key]: { status: 'fail', msg: `${t.label}只能发视频，请从内容库选一个视频` } }));
         continue;
       }
-      setPub((r) => ({ ...r, [t.key]: { status: 'publishing', msg: asDraftThis ? '存草稿中…可能需 1-2 分钟' : '发布中…可能需 1-2 分钟' } }));
+      setPub((r) => ({ ...r, [t.key]: { status: 'publishing', msg: savesDraft ? '存草稿中…可能需 1-2 分钟' : '发布中…可能需 1-2 分钟' } }));
       try {
-        const res = await publishNow(t.key, { title, body: effective(t.key), media: selectedMedia, tags, persona, accountVersion: confirmed.get(t.key), draft: asDraftThis });
+        const res = await publishNow(t.key, { title, body: effective(t.key), media: selectedMedia, wechatCover: t.key === 'wechat-oa' ? wechatCover : undefined, tags, persona, accountVersion: confirmed.get(t.key), draft: asDraftThis });
         if (res.async) {
           // 抖音：异步发布，轮询状态；风控触发短信墙时弹输入框（条件触发，没触发就直接跑完）
           await pollAsyncPublish(t.key, t.label);
@@ -274,7 +284,7 @@ export default function PublishPage({ persona }: PublishPageProps) {
           setPub((r) => ({
             ...r,
             [t.key]: res.ok
-              ? { status: 'ok', msg: asDraftThis ? '已存草稿 ✅' : '已发布 ✅' }
+              ? { status: 'ok', msg: savesDraft ? '已存草稿 ✅' : '已发布 ✅' }
               : { status: 'fail', msg: res.detail || res.message || '发布失败' },
           }));
         }
@@ -385,6 +395,20 @@ export default function PublishPage({ persona }: PublishPageProps) {
           </label>
         )}
 
+        {platforms.includes('wechat-oa') && <>
+          <label className="field-label" htmlFor="wechat-cover">公众号封面 · 2.35∶1</label>
+          <select id="wechat-cover" className="field" value={wechatCover}
+            onChange={(e) => setWechatCover(e.target.value)}>
+            <option value="">按标题自动生成独立封面</option>
+            {mediaFiles.filter((f) => f.kind === 'image').map((f) =>
+              <option key={f.path} value={f.path} disabled={selectedMedia.includes(f.path)}>{f.path}</option>)}
+          </select>
+          {wechatCover && <img src={mediaUrl(wechatCover)} alt="公众号封面预览"
+            style={{ display: 'block', maxWidth: '100%', maxHeight: 128, marginTop: 8, borderRadius: 6 }} />}
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 6 }}>
+            自选封面请用至少 800 像素宽的横图。下方附件全部插入正文。
+          </div>
+        </>}
         <label className="field-label" style={{ marginTop: 14 }}>
           媒体附件 {selectedMedia.length > 0 && <span className="pv-badge">{selectedMedia.length} 个</span>}
           <span style={{ color: 'var(--text-secondary)', fontWeight: 400, fontSize: 12 }}>（小红书/抖音/快手/微信视频号/B站必需，从内容库选；抖音、视频号、B站须为视频；今日头条选中的图会插进正文）</span>
@@ -432,12 +456,12 @@ export default function PublishPage({ persona }: PublishPageProps) {
             <IconCalendar size={14} /> 存草稿并排期
           </button>
           <button className="btn btn-sm btn-primary" disabled={empty || publishing || checking || !canPublish}
-            title={canPublish ? '真实发布到已登录平台' : '所选平台无一键发布（B站走终端 biliup）'}
+            title={canPublish ? '提交到已登录平台，公众号只保存草稿' : '所选平台无一键发布（B站走终端 biliup）'}
             onClick={publishAll}>
-            <IconPublish size={14} /> {publishing ? '发布中…' : '一键发布'}
+            <IconPublish size={14} /> {publishing ? '提交中…' : platforms.length === 1 && platforms[0] === 'wechat-oa' ? '存入公众号草稿箱' : '一键发布'}
           </button>
           <button className="btn btn-sm btn-ghost" disabled={empty || adapting}
-            onClick={() => { setTitle(''); setBody(''); setTags(''); setOverrides({}); setCheckResult(''); setPub({}); showToast('已清空'); }}>
+            onClick={() => { setTitle(''); setWechatCover(''); setBody(''); setTags(''); setOverrides({}); setCheckResult(''); setPub({}); showToast('已清空'); }}>
             <IconTrash size={13} /> 清空
           </button>
         </div>

@@ -48,3 +48,7 @@ Hermes ACP 创建、恢复会话和查询模型时使用独立工作目录。原
 3. 确认专属 profile 指向 ~/.hermes/profiles/easel，备份并移开已有 SOUL.md，核对并保留个人修改。在专属 profile 的 config.yaml 设置 terminal.cwd 为业务目录绝对路径。工作空间不能有覆盖 AGENTS.md 的其他项目指令。首次执行 `.venv/bin/python -m easel.commands.hermes_workspace --initialize`。后续手动核对去掉初始化参数。当前原生加载校验使用本机 ~/.hermes/hermes-agent 下的 venv。
 4. 核对迁移前后的文件、SQLite 完整性、画像和会话数。使用原启动入口，检查页面、会话列表、原生规则加载、模拟 ACP 新建与恢复、账号作用域和输出路径。测试不请求真实模型或发布平台。
 5. 如需回滚，先停写并备份迁移后新增的数据，撤下本次兼容链接，将当前实例数据恢复到项目旧位置，恢复专属 profile 配置和人格，再启动对应版本。不得以旧快照覆盖新消息或成品。
+
+## 实拍配图的浏览器配置
+
+只读搜图脚本 `skills/builtin/article-image-sourcing/scripts/opencli_images.py` 每次读取本机 `~/.config/easel/image-search-profile` 的单行 OpenCLI 浏览器配置 ID。用 `opencli profile list` 查看已连接的浏览器，换专用 Chrome 配置后只需将文件内容改成新 ID，无需重启。配置缺失或对应浏览器未连接时走公开图源，不自动使用其他账号。此设置仅供配图，不替换发布画像绑定或 OpenCLI 全局默认值。

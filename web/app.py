@@ -6555,6 +6555,7 @@ VIDEO_ONLY_PUBLISH = {"douyin", "weixin-channels", "bilibili"}   # 只能发视�
 
 
 class PublishRequest(BaseModel):
+    wechatCover: str = ''
     accountVersion: str = ''
     title: str = ''
     body: str = ''
@@ -6754,7 +6755,7 @@ async def api_publish(platform: str, req: PublishRequest):
     title = req.title.strip() or req.body.strip()[:20]
     tags = req.tags or ''
     # 仅今日头条支持草稿；其他平台的草稿请求已在上面拒绝。
-    is_draft = platform == 'toutiao' and req.draft
+    is_draft = platform == 'wechat-oa' or (platform == 'toutiao' and req.draft)
     publish_type = '视频' if vids else ('文章' if platform == 'wechat-oa' else '图文')
     py = sys.executable
     if platform == 'xiaohongshu':
@@ -6794,19 +6795,18 @@ async def api_publish(platform: str, req: PublishRequest):
         # 正文 MD → 公众号 HTML（skill 排版器）→ 会话建草稿（weixin_mp_stats.py publish，内嵌图传 mp CDN）。
         if _mp_login_status().get('state') != 'success':
             raise HTTPException(400, '公众号后台未登录：请先在账号页点「登录公众号后台」扫码')
-        if not imgs:
-            raise HTTPException(400, '公众号文章需要一张封面图，请附带至少一张图片')
         if vids:
             raise HTTPException(400, '公众号发图文文章，请附带封面/正文图片而非视频')
-        cover = imgs[0]
+        cover = _safe_output_path(req.wechatCover) if req.wechatCover else None
+        if cover and (cover.suffix.lower() not in IMAGE_EXTS or str(cover) in imgs):
+            raise HTTPException(400, '请单独选择横版封面，勿重复选择正文图片')
         _account_publish_dir().mkdir(parents=True, exist_ok=True)
         stamp = uuid.uuid4().hex[:12]
         md_path = _account_publish_dir() / f'wechat-oa-{stamp}.md'
         html_path = _account_publish_dir() / f'wechat-oa-{stamp}.html'
         body_md = req.body or ''
-        extra_imgs = imgs[1:]
-        if extra_imgs:
-            body_md += "\n\n" + "\n\n".join(f'![]({p})' for p in extra_imgs)
+        if imgs:
+            body_md += "\n\n" + "\n\n".join(f'![]({p})' for p in imgs)
         md_path.write_text(f"# {title}\n\n{body_md}\n", encoding='utf-8')
         conv = await asyncio.to_thread(
             subprocess.run, [py, str(WECHAT_SKILL_SCRIPTS / 'html_converter.py'),
@@ -6817,8 +6817,10 @@ async def api_publish(platform: str, req: PublishRequest):
             raise HTTPException(500, f"排版失败：{(conv.stderr or conv.stdout or '')[-200:]}")
         wx_proxy = os.environ.get('EASEL_PROXY') or os.environ.get('https_proxy') or ''
         cmd = [py, str(SHARED_SCRIPTS / 'weixin_mp_stats.py'), 'publish', '--proxy', wx_proxy,
-               '--html', str(html_path), '--cover', cover, '--title', title,
+               '--html', str(html_path), '--title', title,
                '--digest', (req.body or '').strip()[:100], '--author', '']
+        if cover:
+            cmd += ['--cover', str(cover)]
     else:
         cmd = [py, str(SHARED_SCRIPTS / 'web_publisher.py'), 'publish',
                '--platform', cfg['wp'], '--title', title, '--desc', req.body,
