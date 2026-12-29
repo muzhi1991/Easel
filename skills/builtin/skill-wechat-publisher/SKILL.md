@@ -23,7 +23,7 @@ layer: publish
 | 生成配图（`generate_image.py`） | ❌ 当前不可用 | 需图像 API key（OpenAI Images / Gemini 代理） |
 | 多平台同步（`multi_publish.py`，阶段七） | ❌ 当前不可用 | 需浏览器 + Wechatsync Chrome 扩展 |
 
-核心链路（写作→排版→反 AI 检测→发草稿）的 Markdown / HTML 入口默认复用已扫码的公众号后台会话，不要求 `wechat-publisher.yaml` 或 `app_id`/`app_secret`；仅显式选择 `--official-api` 时需要官方 API 凭证。配图缺 key 时改用外部生图或跳过，多平台同步默认不启用。
+核心链路（写作→排版→反 AI 检测→发草稿）的 Markdown / HTML 入口默认复用已扫码的公众号后台会话，不要求 `wechat-publisher.yaml` 或 `app_id`/`app_secret`；仅显式选择 `--official-api` 时需要官方 API 凭证。实拍配图无需生图 key，多平台同步默认不启用。
 
 ## 账号与人格
 
@@ -77,7 +77,12 @@ python3 skills/builtin/skill-wechat-publisher/scripts/wechat_api.py list-account
 ### 阶段 3.5：人味化改写 pass（反 AI 检测核心）
 独立 pass，不与阶段三混。对骨架稿逐段过 **9 条强制清单**（Burstiness / 句式多样性 / AI 高频词黑名单 / 开头破冰 / 人称立场 / 事实密度 / 标点多样性 / 结构不完美 / 按账号 voice 过滤）。每条阈值、完整禁用词表、改写示例**必须逐条对照** [references/anti-ai-checklist.md](references/anti-ai-checklist.md)。
 
-### 阶段四：生成配图（当前环境需外部 key）
+### 阶段四：配图
+
+正文找图、换图或涉及现实生活、新闻、产品的实拍图时，先读 `article-image-sourcing`，按各段需要的年代和场景选图，再进入排版。需要实拍封面时选适合横裁的照片，按头条 2.35:1 另存项目顶层 `cover.jpg`，复核主体未裁断。缺图处保留纯文本。用户只要排版时保留现有素材。
+
+以下仅适用于需要生成插画或图卡的稿件（生图需外部 key）。
+
 默认风格 `hand-drawn-blue`；有具体数字/对比→用 `infographic-*`，金句大字→用 `marker-*`；图内需一字不差的文字→改走**排版卡 typeset-card**（HTML/CSS → 无头 Chrome 2× 截图）。风格选择、共享视觉原则见 [references/image-styles-guide.md](references/image-styles-guide.md)；排版卡设计系统见 [references/typeset-card.md](references/typeset-card.md)。一篇 6-10 张，统一一种风格。生图入口 `scripts/generate_image.py`（需图像 API key），上传用 `scripts/image_handler.py upload`。
 
 ### 阶段五：格式转换与排版

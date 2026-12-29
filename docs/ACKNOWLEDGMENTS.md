@@ -14,6 +14,8 @@ Easel 的 SKILL 集合在自研基础上，参考、改编或借鉴了大量优�
 
 | 项目 | 用于 SKILL | 借鉴点 |
 |------|-----------|--------|
+| [JimLiu/baoyu-article-illustrator](https://github.com/JimLiu/baoyu-skills/tree/main/skills/baoyu-article-illustrator) | article-image-sourcing | 参考段落分析与图位规划（MIT） |
+| [pengchonglin6-sketch/wechat-editorial-format](https://github.com/pengchonglin6-sketch/article-skills/tree/main/skills/wechat-editorial-format) | article-image-sourcing | 参考选材与候选评分方法，独立实现，未复制源码或文本（未声明许可） |
 | [nexu-io/open-design](https://github.com/nexu-io/open-design) | card-quote / card-xiaohongshu | HTML 卡片模板与视觉签名 |
 | [antvis/GPT-Vis](https://github.com/antvis/GPT-Vis) | chart-visualization / infographic | AntV 图表生态、gpt-vis API、@antv/infographic |
 | [danpeig/product-compare-matrix-generator](https://github.com/danpeig/product-compare-matrix-generator) | comparison-card | 对比矩阵生成 |
