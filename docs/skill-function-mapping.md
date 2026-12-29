@@ -73,6 +73,7 @@
 
 | Skill | 功能介绍 |
 |---|---|
+| `article-image-sourcing` | 按文章段落挑选实拍图，优先匹配地点和年代，核图评分后插入正文并留存来源。 |
 | `ai-image-gen` | 通用 AI 生图：文生图 / 图生图 / 图像变体。 |
 | `ai-music` | AI 音乐 / BGM 生成：给短视频、社媒内容生成原创背景音乐 / 配乐 / 纯音乐。通过可插拔 provider（阿里 DashScope / Suno 类第三方 API）文生音乐，异步提交→轮询→下载，产物可再裁剪/归一化或加到视频。 |
 | `ai-video-gen` | AI 视频生成：文生视频 / 图生视频 / 数字人首帧驱动。通过可插拔 provider（通义万相 Wan / 火山 Seedance / 快手可灵 / OpenAI 兼容）异步生成视频，需要配置相应生成服务。 |
