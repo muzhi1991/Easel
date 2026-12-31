@@ -72,7 +72,23 @@ def test_explicit_api_route_is_preserved(brief, monkeypatch):
     send.assert_called_once()
 
 
-@pytest.mark.parametrize("case", ["ok", "partial", "wrong_count", "wrong_title", "wrong_account", "unknown"])
+def carousel(count, *, duplicate=False):
+    # The separator is an empty styled element, not a slash in the DOM.
+    cards = "".join(
+        f'<div class="image-selector__bottom-list-item" '
+        f'style="height:30px;background-image:url(/card-{0 if duplicate else i}.jpg)"></div>'
+        for i in range(count)
+    )
+    return f"""<div class="image-selector__preview-center-tips-area__num">
+        <span>1</span><span class="image-selector__separate"></span><span>{count}</span></div>
+        <div class="image-selector__bottom-list">{cards}</div>"""
+
+
+@pytest.mark.parametrize("case", [
+    "ok", "partial", "wrong_count", "wrong_title", "wrong_account", "unknown",
+    "autosave", "autosave_unknown", "autosave_bad_strip", "duplicate", "wrong_text",
+    "missing_card", "rejected", "invalid_response", "lost_response",
+])
 def test_editor_offline(case, brief, monkeypatch):
     """All navigation, uploads and save responses are intercepted before leaving Chromium."""
     playwright = pytest.importorskip("playwright.sync_api")
@@ -83,24 +99,35 @@ def test_editor_offline(case, brief, monkeypatch):
 
     def route(r):
         url = r.request.url
+        if "/card-" in url:
+            return r.fulfill(content_type="image/jpeg", body=b"fixture")
         if "filetransfer" in url:
             return r.fulfill(json={"base_resp": {"ret": 0}})
         if "operate_appmsg" in url:
             requests.append(url)
-            return r.fulfill(json={"ret": 0, "appMsgId": "" if case == "unknown" else "123"})
+            if case == "lost_response":
+                return r.abort()
+            if case == "invalid_response":
+                return r.fulfill(body="token=never-log")
+            if case == "rejected":
+                return r.fulfill(json={"base_resp": {"ret": 42}, "appMsgId": "123"})
+            return r.fulfill(json={"ret": 0, "appMsgId": "" if case.endswith("unknown") else "123"})
         if "action=edit" in url:
             assert "appmsgid=123" in url
             count = 1 if case == "wrong_count" else 2
             title = "旧稿" if case == "wrong_title" else "丁香"
+            text = "甲" if case == "wrong_text" else "甲乙"
             html = f"""<div class="title-editor__input"><div class="ProseMirror">{title}</div></div>
-                <div class="share-text__input"><div class="ProseMirror">甲乙</div></div>
-                <span hidden>1/2</span><span>1/{count}</span>"""
+                <div class="share-text__input"><div class="ProseMirror">{text}</div></div>
+                <span hidden>1/2</span>{carousel(count, duplicate=case == "duplicate")}"""
+            if case in ("wrong_count", "duplicate"):
+                html += "<span>1/2</span>"  # unrelated counter must not mask a bad carousel
         elif "createType=8" in url:
             html = """<button>选择或拖拽图片</button>
                 <div class="pop-opr__item"><input type=file multiple></div>
                 <div class="title-editor__input"><div class="ProseMirror" contenteditable></div></div>
                 <div class="share-text__input"><div class="ProseMirror" contenteditable></div></div>
-                <span>2/2</span>
+                CARDS
                 <button onclick="fetch('/cgi-bin/operate_appmsg?sub=create',{method:'POST'})">保存为草稿</button>
                 <script>document.querySelector('input').onchange = e => {
                   for (const f of e.target.files) {
@@ -108,6 +135,12 @@ def test_editor_offline(case, brief, monkeypatch):
                     PARTIAL
                   }
                 }</script>""".replace("PARTIAL", "break;" if case == "partial" else "")
+            html = html.replace("CARDS", carousel(1 if case in ("missing_card", "autosave_bad_strip") else 2))
+            if case.startswith("autosave"):
+                html += """<script>
+                    document.querySelector('.share-text__input').addEventListener('input', () =>
+                        fetch('/cgi-bin/operate_appmsg?sub=create',{method:'POST'}), {once:true});
+                </script>"""
         elif "token=1" in url:
             html = """<script>window.wx={commonData:{data:{nick_name:'测试号'}}}</script>
                 <a class="new-creation__menu-item" target="_blank" href="/cgi-bin/appmsg?createType=8">贴图</a>"""
@@ -126,15 +159,25 @@ def test_editor_offline(case, brief, monkeypatch):
             ctx.route("**/*", route)
             args = (ctx, "丁香", "甲\n乙", sorted((brief.parent / "images").glob("*.png")),
                     "其他号" if case == "wrong_account" else "测试号")
-            if case == "ok":
-                assert web._create(*args)["verified"]
-            elif case in ("partial", "wrong_account"):
+            before_save = case in ("partial", "wrong_account", "missing_card")
+            if case in ("ok", "autosave"):
+                result = web._create(*args)
+                assert result["verified"] and result["media_id"] == "123"
+            elif before_save:
                 with pytest.raises(ValueError):
                     web._create(*args)
             else:
-                with pytest.raises(SystemExit, match="勿重发"):
+                with pytest.raises(SystemExit, match="勿重发") as error:
                     web._create(*args)
-            assert len(requests) == (0 if case in ("partial", "wrong_account") else 1)
+                message = str(error.value)
+                assert "token=" not in message
+                if case in ("wrong_count", "wrong_title", "duplicate", "wrong_text", "autosave_bad_strip"):
+                    assert "已建稿" in message and "123" in message
+                elif case == "rejected":
+                    assert "拒绝" in message and "42" in message
+                else:
+                    assert "未知" in message
+            assert len(requests) == (0 if before_save else 1)
         finally:
             browser.close()
 
