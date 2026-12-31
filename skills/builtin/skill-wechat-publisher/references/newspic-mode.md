@@ -46,9 +46,9 @@ brief.md → newspic_build.py 拆卡 → `scripts/generate_image.py` 批量生�
 ---
 topic: "Claude Code /rewind 命令"
 image_style: infographic-warm  # 可选,不写用账号 newspic_image_style,再兜底 infographic-warm
-card_count: 6                  # 可选,不写按要点数
+card_count: 4                  # 与实际图片数量一致
 title: "Claude Code 里,最有用的命令之一"
-account: main
+account: web
 ---
 
 # 要点
@@ -69,10 +69,10 @@ account: main
 - `topic`(必填):整个贴图的核心主题,用于给 Claude 提供语境
 - `image_style`(可选):配图风格。不填就走 **账号 `newspic_image_style` → 全局 `infographic-warm`** 兜底。贴图模式默认就是高密度手绘水彩信息图,正常情况下这行留空。
 - `card_count`(可选):卡片数量,不填按要点数,必须 ≤ 要点数,≤ 20
-- `title`(可选):贴图标题,不填也行
+- `title`：网页贴图必填，1 至 20 字，也可用 `--title` 传入。
 - `account`(可选):发到哪个账号
 
-**正文**至少要有 `# 要点` 小节,每行一条要点;`# 短文本` 可选(不填就让 Claude 根据要点写)。
+已有图片可直接准备标题、数量、`# 短文本` 和同级 images/，按文件名排序，使用 01、02 等补零序号。仅在需要拆卡时，**正文**至少要有 `# 要点` 小节,每行一条要点;`# 短文本` 可选(不填就让 Claude 根据要点写)。
 
 #### 2. 拆卡 + 生成计划
 
@@ -96,26 +96,21 @@ python3 skills/builtin/skill-wechat-publisher/scripts/ai_score.py brief.md --mod
 
 命中 AI 套话或高频词 → 回去改短文本,重跑直到通过。
 
-#### 4. 发布
+#### 4. 预览和存稿
 
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account main --type newspic --brief brief.md --exec
-# 或显式覆盖风格
-python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account main --type newspic --brief brief.md --image-style knowledge-card --exec
+python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account web --type newspic --brief outputs/主题名/brief.md
 ```
 
-`publish.py` 做的事:
-1. 从 brief.md 读 frontmatter + 短文本
-2. 跑 AI 味 gate(newspic 模式),不过就停
-3. 扫 `brief.md 同目录/images/*.{png,jpg,jpeg,webp}`,按文件名排序作为展示顺序
-4. 逐张上传为微信永久素材(每张占一个永久素材名额,5000 上限)
-5. 调 `draft/add` 建 newspic 草稿
+检查预览中显示的 newspic、web、标题、描述、数量和顺序。当前画像已登录的公众号使用网页会话，用户指定账号时追加 `--expect-nickname "公众号实际昵称"`，不能把画像名当作公众号昵称。确认后才在同一命令加 `--exec`。
 
-⚠️ **永久素材成本提醒**:贴图每张都走 `add_material`,5-10 张贴图每次发布占 5-10 个永久素材名额。文章模式的正文图走 `uploadimg` 不占名额,但**封面图**和**贴图图片**都要占。
+网页通道进入贴图编辑器，等每张上传成功后核对文案和轮播，保存一次并按返回 ID 重开核验。仅在 verified=true 且数量符合时登记成功。账号不明、登录失效、上传不完整或重开未确认时停止。查已存稿应同时核对账号、ID、类型、标题和张数，同名文章不能代替贴图。
+
+只有指定官方 API 时才使用 `--official-api` 和对应配置。为兼容已有脚本，非托管命令未指定 web 时仍用官方 API。官方路径逐张上传永久素材并创建 newspic 草稿，需另行重开核对。两种通道都不得在失败后改发文章或自动重试。
 
 ### newspic 的限制
 
-- 微信最多 20 张图,建议 5-10 张,低于 2 张会警告
+- 微信最多 20 张图,建议 5-10 张,网页轮播至少 2 张
 - 不支持多平台同步(`--sync` / `--sync-from-config`)
 - 不支持行内标色、HTML 主题 —— 短文本只是一段纯文本
 - 建议用 `marker-*` 极简大字卡,避免过重装饰 + 长句,**卡面字数超过 20 字会影响阅读**

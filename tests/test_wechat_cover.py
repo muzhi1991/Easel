@@ -73,7 +73,13 @@ def test_preview_detects_same_image_and_can_make_card(article, html):
 
 
 def test_newspic_does_not_generate_article_cover(article):
-    result = subprocess.run([sys.executable, str(PUBLISH), "--brief", str(article)],
+    brief = article.with_name("brief.md")
+    brief.write_text("---\ntitle: 年货\ncard_count: 2\n---\n# 短文本\n年货清单", encoding="utf-8")
+    images = article.parent / "images"
+    images.mkdir()
+    for number in ("01", "02"):
+        (images / f"{number}.jpg").write_bytes(article.with_name("body.jpg").read_bytes())
+    result = subprocess.run([sys.executable, str(PUBLISH), "--account", "web", "--brief", str(brief)],
                             check=True, capture_output=True, text=True)
     assert "newspic" in result.stdout and not list(article.parent.glob("cover-*"))
 

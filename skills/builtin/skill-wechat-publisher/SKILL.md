@@ -35,7 +35,11 @@ YAML 示例提供 2 个账号配置：`main`（刷屏AI / 飞哥 / `refined-blue
 
 以下命令均从 Easel 项目根目录运行。
 
-### 默认：公众号后台会话（Markdown / HTML）
+### 先确定草稿类型
+
+「图文贴图」「贴图」「图片消息」「多图轮播」都选 newspic。普通图文文章选 news。复用历史素材、改稿和重推时也按本次指定类型执行。先按画像核实账号，提交前比对预览的类型、标题、图片顺序与张数。类型不符或所需通道不可用时保留本地稿件，不得自动换类型、换号或重投。用户明确改成普通文章时才对贴图目录使用 `--type news`。
+
+### 公众号后台会话（Markdown / HTML / 贴图）
 
 登录二维码优先在 Web 账号页展示，该页会轮询最新图片。需要在对话里发码时，确认登录进程仍在等待扫码，把当前二维码复制到项目下带唯一时间戳或随机后缀的新文件，再发送该新路径；每次刷新都使用新文件名。对话图片是静态快照，后台重截不会更新这份副本，应明确提示失效后需要重新获取。每 5 秒重截只是采集当前页面，不代表微信每 5 秒更换二维码。
 
@@ -47,7 +51,7 @@ python3 skills/shared/scripts/weixin_mp_stats.py whoami
 python3 skills/shared/scripts/weixin_mp_stats.py login
 ```
 
-`loggedIn: true` 时继续使用默认的 `publish.py --input` / `--html` 流程；检查报错时先排查具体异常，不把网络或浏览器错误当成缺少 API 凭证。会话模式无需创建 `wechat-publisher.yaml`、调用 `wechat_api.py` 验证 token 或配置 IP 白名单。
+`loggedIn: true` 时普通文章用 `--input` / `--html`，网页贴图用 `--account web --type newspic --brief`；检查报错时先排查具体异常，不把网络或浏览器错误当成缺少 API 凭证。会话模式无需创建 `wechat-publisher.yaml`、调用 `wechat_api.py` 验证 token 或配置 IP 白名单。
 
 ### 可选回退：官方 API（`--official-api`）
 
@@ -116,7 +120,13 @@ python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account main 
 一键同步到知乎/掘金/CSDN/头条（均存草稿）。基于 Wechatsync Chrome 扩展 + `@wechatsync/cli`，需浏览器。触发方式与失败处理见 [references/multi-platform-sync.md](references/multi-platform-sync.md)。
 
 ## 贴图模式（newspic，与文章模式并列）
-对标公众号"图片消息"：5-10 张卡片墙 + 100-300 字短描述。4 步：`brief.md → newspic_build.py 拆卡 → generate_image.py 批量生图 → publish.py --type newspic`。短文本过精简版 AI 味 gate（`ai_score.py --mode newspic`）。字段说明、判据、限制见 [references/newspic-mode.md](references/newspic-mode.md)。
+把标题、card_count 和短描述写入 brief.md，图片按顺序放入同目录 images/，首张作封面。已有卡片直接复用。运行项目脚本预览，核对用户指定的账号时加 `--expect-nickname` 和公众号实际昵称。
+
+```bash
+python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account web --type newspic --brief outputs/主题名/brief.md
+```
+
+确认后原命令加 `--exec`。网页贴图应返回 `type=newspic`、`verified=true`、预期张数和草稿 ID。核验异常先查同一 ID，禁止重复提交。官方 API 路径另行核验。字段、通道及验收见 [references/newspic-mode.md](references/newspic-mode.md)。
 
 ## 文件组织约定
 所有产物放项目内 `outputs/主题名/`：最终稿和封面在目录顶层，研究稿、调试 HTML、配图等中间文件放 `assets/`。不要把临时产物写到 Skill 根目录。
