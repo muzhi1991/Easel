@@ -468,9 +468,13 @@ def publish_from_brief(
     author: Optional[str] = None,
     ai_score_threshold: float = None,
     skip_ai_score: bool = False,
+    *,
+    official_api: bool = False,
+    preview: bool = False,
+    expected_nickname: Optional[str] = None,
 ):
     """
-    从 brief.md 发布贴图(newspic)到草稿箱。
+    从 brief.md 发布贴图(newspic)到草稿箱。网页会话保存后按草稿 ID 重开核验。
 
     期望目录布局(brief.md 旁边):
         <dir>/
@@ -517,6 +521,12 @@ def publish_from_brief(
     if account_scope.managed() and fm.get("account") not in (None, "", "web"):
         raise ConfigError("原稿指定了其他公众号，请核对当前画像后再存稿")
     final_account = account_name or fm.get("account")
+    # Keep named API accounts on their original channel. Never fall back across accounts.
+    session = not official_api and (final_account == "web" or account_scope.managed())
+    if session and fm.get("account") not in (None, "", "web"):
+        raise SystemExit("原稿指定其他公众号，不能用当前网页登录会话代发")
+    if expected_nickname and not session:
+        raise SystemExit("--expect-nickname 仅适用于贴图网页会话，请指定 --account web")
     if final_account:
         set_account(final_account)
 
@@ -561,11 +571,18 @@ def publish_from_brief(
     )
     if not image_paths:
         raise FileNotFoundError(f"{images_dir} 下没有图片,请先生图")
+    if any(not p.is_file() or not p.stat().st_size for p in image_paths):
+        raise SystemExit("贴图文件为空或不是文件")
+    if fm.get("card_count") is not None and str(fm["card_count"]) != str(len(image_paths)):
+        raise SystemExit(f"计划 {fm['card_count']} 张，实际 {len(image_paths)} 张，已停止")
+    if session and (not isinstance(final_title, str) or not 1 <= len(final_title.strip()) <= 20):
+        raise SystemExit("网页贴图标题须为 1 至 20 字")
+    if session and not 2 <= len(image_paths) <= 20:
+        raise SystemExit("网页轮播贴图需要 2 至 20 张图片")
     if len(image_paths) < 2:
         print(f"[警告] 只有 {len(image_paths)} 张图。newspic 建议 5-10 张。")
     if len(image_paths) > 20:
-        print(f"[警告] {len(image_paths)} 张超出微信 20 张上限,截取前 20 张")
-        image_paths = image_paths[:20]
+        raise SystemExit("贴图超出 20 张上限，不能截断发布")
     print(f"图片:     {len(image_paths)} 张  (首张 {image_paths[0].name} 为封面)")
     print("-" * 60)
 
@@ -594,6 +611,19 @@ def publish_from_brief(
                 )
                 raise SystemExit(1)
             print("  结果: 通过")
+
+    if preview:
+        print("dry-run（加 --exec 才会上传并创建草稿）")
+        print("  mode:    newspic（贴图）")
+        print(f"  channel: {'web' if session else 'official-api'}")
+        print(f"  account: {expected_nickname or final_account or '(默认账号)'}")
+        print("  顺序: " + "、".join(p.name for p in image_paths))
+        print(short_text)
+        return
+    if session:
+        from newspic_session import save_draft
+        result = save_draft(final_title.strip(), short_text, image_paths, expected_nickname)
+        return dict(result, type="newspic", via="session", cards=len(image_paths))
 
     # 验证 API 连接(fail fast,避免图片上传一半才发现 token 错)
     print("\n[步骤1] 验证 API 连接...")
@@ -754,7 +784,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="临时文件目录(默认每次运行独立生成,避免并发冲突)",
     )
-    parser.add_argument("--account", help="指定公众号账号（对应 wechat-publisher.yaml 中的账号名）")
+    parser.add_argument("--expect-nickname", help="网页贴图提交前核对公众号昵称")
+    parser.add_argument("--account", help="贴图用 web 选择网页会话，官方 API 用配置的账号名")
     parser.add_argument(
         "--sync",
         help="可选:发到微信后同步到其他平台,逗号分隔(如 zhihu,juejin,csdn)。"
@@ -849,6 +880,24 @@ def main():
     parser = _build_parser()
     args = parser.parse_args()
 
+    if sum(bool(x) for x in (args.input, args.html, args.brief)) != 1:
+        parser.error("请只提供 --input、--html、--brief 中的一种")
+    if args.type == "newspic" and not args.brief:
+        parser.error("--type newspic 需要 --brief，不能用文章代替贴图")
+    if args.brief and (args.type == "news" or args.sync or args.sync_from_config):
+        parser.error("贴图不能指定文章类型或多平台同步")
+    if not args.brief and args.expect_nickname:
+        parser.error("--expect-nickname 仅适用于网页贴图")
+    if not args.brief and not args.type:
+        source = Path(args.input or args.html).absolute()
+        # Protect legacy card projects as well as new briefs with a neutral folder name.
+        label = f"{source.parent.name}/{source.name}".lower()
+        brief = source.with_name("brief.md")
+        if ("贴图" in label or "newspic" in label or "图片消息" in label or
+                (brief.is_file() and re.search(r"^#\s+(短文本|短描述)\s*$", brief.read_text(encoding="utf-8"), re.M))):
+            parser.error("贴图项目不能默认存成普通文章，请用 --type newspic --brief。"
+                         "仅当用户明确改为文章时才可指定 --type news")
+
     # 设置全局账号
     if args.account:
         set_account(args.account)
@@ -864,37 +913,28 @@ def main():
     if args.html and not args.title:
         parser.error("使用 --html 模式时必须提供 --title")
 
-    if not args.exec:
-        mode = "newspic" if args.brief or args.type == "newspic" else ("html" if args.html else "news")
-        input_path = args.brief or args.html or args.input
-        if not input_path:
-            parser.error("请提供 --input (Markdown) / --html / --brief(贴图)参数")
-        if mode != "newspic":
-            raw = Path(input_path).read_text(encoding="utf-8")
-            _cover(input_path, args.title or extract_title_from_markdown(raw), args.cover,
-                   raw, html=mode == "html", allow_body=args.allow_body_cover)
+    if args.brief:
+        result = publish_from_brief(
+            brief_path=args.brief, account_name=args.account,
+            image_style=args.image_style, title=args.title, author=args.author,
+            ai_score_threshold=args.ai_score_threshold, skip_ai_score=args.skip_ai_score,
+            official_api=args.official_api, preview=not args.exec,
+            expected_nickname=args.expect_nickname,
+        )
+        if not args.exec:
+            return 0
+    elif not args.exec:
+        mode = "html" if args.html else "news"
+        input_path = args.html or args.input
+        raw = Path(input_path).read_text(encoding="utf-8")
+        _cover(input_path, args.title or extract_title_from_markdown(raw), args.cover,
+               raw, html=bool(args.html), allow_body=args.allow_body_cover)
         print("dry-run（加 --exec 才会上传素材并创建微信公众号草稿）：")
         print(f"  account: {args.account or '(默认账号)'}")
-        print(f"  mode:    {mode}")
+        print(f"  mode:    {mode}（普通文章）")
         print(f"  input:   {input_path}")
         print(f"  title:   {args.title or '(从输入提取)'}")
         return 0
-
-    # --brief 存在 或 --type newspic 走贴图分支
-    if args.brief or args.type == "newspic":
-        if not args.brief:
-            parser.error("--type newspic 需要同时指定 --brief <brief.md>")
-        if args.sync or args.sync_from_config:
-            parser.error("贴图(newspic)模式不支持多平台同步")
-        result = publish_from_brief(
-            brief_path=args.brief,
-            account_name=args.account,
-            image_style=args.image_style,
-            title=args.title,
-            author=args.author,
-            ai_score_threshold=args.ai_score_threshold,
-            skip_ai_score=args.skip_ai_score,
-        )
     elif args.html:
         if args.sync or args.sync_from_config:
             parser.error(

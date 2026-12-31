@@ -78,3 +78,6 @@ def gateway_restart_timeout(windows, configured):
     """Allow the script's entire startup budget plus process stop and probing."""
     budget = gateway_start_timeout(configured) if windows else TIMEOUT_GATEWAY_START
     return budget + TIMEOUT_GATEWAY_RESTART_OVERHEAD
+
+TIMEOUT_WECHAT_CARD_UPLOAD = 180  # 等待公众号贴图逐张上传回执
+TIMEOUT_WECHAT_DRAFT = 30         # 贴图编辑器加载、保存和读回，单步预算

@@ -52,3 +52,11 @@ Hermes ACP 创建、恢复会话和查询模型时使用独立工作目录。原
 ## 实拍配图的浏览器配置
 
 只读搜图脚本 `skills/builtin/article-image-sourcing/scripts/opencli_images.py` 每次读取本机 `~/.config/easel/image-search-profile` 的单行 OpenCLI 浏览器配置 ID。用 `opencli profile list` 查看已连接的浏览器，换专用 Chrome 配置后只需将文件内容改成新 ID，无需重启。配置缺失或对应浏览器未连接时走公开图源，不自动使用其他账号。此设置仅供配图，不替换发布画像绑定或 OpenCLI 全局默认值。
+
+## 微信贴图和技能复盘
+
+「贴图」「图文贴图」「图片消息」按 [公众号贴图流程](../skills/builtin/skill-wechat-publisher/references/newspic-mode.md) 使用原生轮播。扫码会话选 `--account web --type newspic --brief`。重推前核对同一账号和草稿 ID，普通文章和贴图可能同名。预览不登录、不上传。网页提交成功需要按返回 ID 重开核验。结果不明时先核对草稿箱，不自动重发。
+
+项目内置技能和托管指令维护发布规则。Hermes 可以学习选题、版式和创作经验，复盘时不应把缺少凭证或一次临时替代方案写成发布限制。需要保护本机微信发布技能副本时，先核对其内容和项目规则一致，再执行 `hermes -p easel curator lock skill-wechat-publisher`。该锁覆盖这一整个技能及附件，普通对话与后台复盘均不能通过 Hermes 改写。它不锁项目源码，也不锁其他技能。手工维护后如需恢复自动改写，使用 `hermes -p easel curator unlock skill-wechat-publisher`。
+
+排查自动学习时，在对应 profile 的 `logs/agent.log` 按时间查 `bg-review` 的实际模型、工具调用和结束状态，对照 `~/.hermes/profiles/easel/skills/.curator_ledger.jsonl` 的会话和变更前后版本，再检查 `.curator_backups/blobs/` 内的内容。日志和备份仅在本地核对，不提交到仓库。未指定 `auxiliary.background_review` 时复盘默认沿用主会话模型。不同会话的做法可能分散在不同技能中。
