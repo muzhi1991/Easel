@@ -109,7 +109,7 @@ class HermesAdapter(ACPAdapter):
             prompt = hermes_turn(
                 request.prompt, request.env.get("EASEL_ACCOUNT_PERSONA"), context=request.turn_context,
                 manual=publishing_mode(request.env) == "manual", sandbox=request.sandbox,
-                auto=auto, video=request.env.get("REMOTION_PROJECT", ""))
+                auto=auto, video=request.env.get("REMOTION_PROJECT", ""), project_root=request.cwd)
             request = replace(request, prompt=prompt, agent_workspace=workspace, instruction_revision=revision)
 
         await super().run(replace(request, command=command, env=self._profile_env(request.env),
