@@ -3,6 +3,7 @@ import asyncio
 from contextvars import ContextVar
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -108,7 +109,8 @@ def test_hermes_native_new_and_resume(instance, monkeypatch):
         assert "本轮重新读取" in reminder and "原要求" in reminder
         assert "公众号" not in reminder
     assert prompts[-1].endswith("<user_message>\n好的。\n</user_message>")
-    assert not (root / "outputs").exists()
+    assert (root / "outputs").is_symlink()
+    assert (root / "outputs").samefile(ws / "outputs")
     assert account_scope._hermes_file(ws, bound[-1]).is_file()
     monkeypatch.setenv("HERMES_SESSION_ID", bound[-1])
     monkeypatch.delenv("EASEL_ACCOUNT_PERSONA", raising=False)
@@ -116,6 +118,70 @@ def test_hermes_native_new_and_resume(instance, monkeypatch):
     account_scope.invalidate(root, "养生")
     with pytest.raises(ValueError):
         account_scope._hermes_persona(bound[-1])
+
+
+def test_new_project_copied_by_shell_is_served_by_web(instance, monkeypatch):
+    import httpx
+    from web import app as web
+    root, ws, _ = instance
+    native.sync(root, initialize=True)
+    monkeypatch.setattr(web, "OUTPUTS_DIR", ws / "outputs")
+    scratch = ws / "outputs/_scratch/code.png"
+    scratch.parent.mkdir(parents=True)
+    scratch.write_bytes(b"fixture")
+    path = "新项目/assets/扫码.png"
+    dest = root / "outputs" / path
+    dest.parent.mkdir(parents=True)
+    shutil.copyfile(scratch, dest)
+
+    async def preview():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web.app),
+                                     base_url="http://localhost") as client:
+            for query in ("", "?_easel_preview=1"):
+                response = await client.get("/api/media/" + path + query)
+                assert response.status_code == 200 and response.content == scratch.read_bytes()
+    asyncio.run(preview())
+    assert dest.samefile(ws / "outputs" / path)
+    (root / "outputs").unlink()
+    native.sync(root)
+    assert dest.samefile(ws / "outputs" / path)
+
+
+@pytest.mark.parametrize("kind", ["directory", "wrong-link", "dangling-link"])
+def test_preserve_conflicting_outputs(instance, kind):
+    root, ws, _ = instance
+    existing = root / "outputs"
+    if kind == "directory":
+        existing.mkdir()
+        (existing / "draft").write_text("keep")
+    else:
+        existing.symlink_to(root / ("agents" if kind == "wrong-link" else "missing"))
+    with pytest.raises(HarnessError, match="outputs"):
+        native.sync(root, initialize=True)
+    if kind == "directory":
+        assert (existing / "draft").read_text() == "keep"
+    else:
+        assert existing.readlink() == root / ("agents" if kind == "wrong-link" else "missing")
+
+
+def test_output_discovery_before_first_write_and_after_link(instance, monkeypatch):
+    import runpy
+    root, ws, _ = instance
+    monkeypatch.delenv("EASEL_ROOT", raising=False)
+    (root / "easel").mkdir()
+    (root / "easel/instance.py").touch()
+    script = root / "skills/shared/scripts/output_paths.py"
+    script.parent.mkdir(parents=True)
+    shutil.copyfile(Path(__file__).parents[1] / "skills/shared/scripts/output_paths.py", script)
+    # The first launch of a fresh clone has no outputs directory.
+    link = root / ".easel-workspace"
+    link.unlink()
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    assert runpy.run_path(str(script))["OUTPUTS_DIR"] == root / "outputs"
+    link.symlink_to(ws)
+    native.sync(root, initialize=True)
+    paths = runpy.run_path(str(script))
+    assert paths["PROJECT_ROOT"] == root and paths["OUTPUTS_DIR"] == ws / "outputs"
 
 
 def test_structured_user_content_is_not_markup():

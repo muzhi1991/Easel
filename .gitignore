@@ -37,9 +37,9 @@ Thumbs.db
 # OpenClaw runtime
 .openclaw/
 
-# Outputs (keep directory structure via .gitkeep, ignore actual content)
+# Local output directory or the private workspace link
+/outputs
 outputs/**/*
-!outputs/**/.gitkeep
 
 # Assets (user materials are not tracked; curated brand/README media is)
 assets/**/*
