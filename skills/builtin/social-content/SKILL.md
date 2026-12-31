@@ -93,7 +93,7 @@ layer: produce
 5. **添加标签** — 参照 [hashtag-strategy.md](references/hashtag-strategy.md)，按平台规则选择话题层级和数量。
 
 6. **检查合规** — **字数用脚本校验，不靠肉眼数**：把每个平台的正文喂给
-   `python3 skills/shared/scripts/wordcount.py count`（stdin 传入），读 `social_count`
+   `easel tool wordcount count`（stdin 传入），读 `social_count`
    （社媒计数口径 = 中文字符 + 英文单词 + 数字串 + 标点），与 [platform-specs.md](references/platform-specs.md)
    的字符上限比对，超限就据结果压缩后重数（可交给 `text-condenser`）。再规避违禁/限流词
    （小红书/抖音尤其重要），确认话题数量符合平台规范，外链放置符合平台习惯。

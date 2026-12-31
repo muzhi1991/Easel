@@ -29,33 +29,33 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/highlight_cut.py`（`energy -h` / `cut -h`）。
+脚本位置：`skills/shared/scripts/highlight_cut.py`（`energy -h` / `cut -h`）。
 
 ### 方式 A：音频能量找点（快，适合有欢呼/情绪起伏的直播）
 ```bash
 # 1) 找候选段
-python skills/shared/scripts/highlight_cut.py energy -i <长视频> \
-  --top 5 --clip-len 20 -o /tmp/hl_cand.json
+easel tool highlight_cut energy -i <长视频> \
+  --top 5 --clip-len 20 -o outputs/访谈高光/assets/hl_cand.json
 # 2) 切片（可同时转竖版）
-python skills/shared/scripts/highlight_cut.py cut -i <长视频> \
-  --segments /tmp/hl_cand.json -o outputs/video-highlights \
+easel tool highlight_cut cut -i <长视频> \
+  --segments outputs/访谈高光/assets/hl_cand.json -o outputs/访谈高光 \
   --reframe 9:16 --reframe-mode blur
 ```
 
 ### 方式 B：内容找点（准，适合口播/知识/带货，挑金句爆点）
 1. 先转录（复用 auto-subtitle 的 `asr.py`，带时间轴）：
    ```bash
-   python skills/shared/scripts/asr.py transcribe -i <长视频> --format json -o /tmp/hl.json
+   easel tool asr transcribe -i <长视频> --format json -o outputs/访谈高光/assets/hl.json
    ```
 2. **你**读转录，挑出 3-5 个最有价值/最抓人的片段（完整语义段，别切半句），
-   写成切片清单 `/tmp/hl_segs.json`：
+   写成切片清单 `outputs/访谈高光/assets/hl_segs.json`：
    ```json
    {"segments": [{"start": 73.2, "end": 95.0, "label": "金句：xxx"}, ...]}
    ```
 3. 切片：
    ```bash
-   python skills/shared/scripts/highlight_cut.py cut -i <长视频> \
-     --segments /tmp/hl_segs.json -o outputs/video-highlights --reframe 9:16
+   easel tool highlight_cut cut -i <长视频> \
+     --segments outputs/访谈高光/assets/hl_segs.json -o outputs/访谈高光 --reframe 9:16
    ```
 
 `--pad 0.3` 每段前后留白避免切太紧；不转竖版就去掉 `--reframe`。

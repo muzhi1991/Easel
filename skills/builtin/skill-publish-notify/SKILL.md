@@ -33,25 +33,25 @@ layer: publish
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-publish-notify/scripts/notify.py`（`send -h`）。
+脚本位置：`scripts/notify.py`（`send -h`）。
 
 ```bash
 # 飞书群
-python <skill>/scripts/notify.py send --channel feishu \
+easel run skill-publish-notify notify send --channel feishu \
   --webhook "https://open.feishu.cn/open-apis/bot/v2/hook/xxx" \
   --title "Easel 发布成功" --text "《本期主题》已发布到 抖音+小红书\n链接：..."
 
 # 钉钉（加签）
-python <skill>/scripts/notify.py send --channel dingtalk \
+easel run skill-publish-notify notify send --channel dingtalk \
   --webhook "https://oapi.dingtalk.com/robot/send?access_token=xxx" \
   --secret "SECxxx" --text "已发布"
 
 # Telegram
-python <skill>/scripts/notify.py send --channel telegram \
+easel run skill-publish-notify notify send --channel telegram \
   --token "123:ABC" --chat-id "456" --text "已发布"
 
 # 先干跑看 payload
-python <skill>/scripts/notify.py send --channel feishu --webhook URL --text "..." --dry-run
+easel run skill-publish-notify notify send --channel feishu --webhook URL --text "..." --dry-run
 ```
 
 ## 规则

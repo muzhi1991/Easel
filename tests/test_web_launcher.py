@@ -17,8 +17,15 @@ def run_launcher(tmp_path, settings, public_url=None):
     bin_dir.mkdir(parents=True)
     (bin_dir / 'python').write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
     (bin_dir / 'python').chmod(0o755)
-    (bin_dir / 'easel').write_text('#!' + sys.executable + '\nimport json,os,sys\nprint(json.dumps({"hosts":os.environ.get("EASEL_EXTRA_HOSTS"),"origins":os.environ.get("EASEL_EXTRA_ORIGINS"),"args":sys.argv[1:]}))\n')
-    (bin_dir / 'easel').chmod(0o755)
+    # Keep the production web_startup module, replace only the child -m easel.
+    package = tmp_path / "easel"
+    package.mkdir()
+    (package / "__init__.py").write_text(
+        (ROOT / "easel/__init__.py").read_text() + "\nfrom pkgutil import extend_path\n"
+        "__path__ = extend_path(__path__, __name__)\n")
+    (package / "__main__.py").write_text(
+        'import json,os,sys\nprint(json.dumps({"hosts":os.environ.get("EASEL_EXTRA_HOSTS"),'
+        '"origins":os.environ.get("EASEL_EXTRA_ORIGINS"),"args":sys.argv[1:]}))\n')
     (bin_dir / 'ipconfig').write_text('#!/bin/sh\nprintf "192.168.31.200\\n"\n')
     (bin_dir / 'ipconfig').chmod(0o755)
     env = {**os.environ, 'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],

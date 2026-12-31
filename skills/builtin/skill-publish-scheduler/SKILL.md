@@ -25,16 +25,16 @@ publish_at,platform,content,title
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-publish-scheduler/scripts/publish_queue.py`（各子命令 `-h`）。
+脚本位置：`scripts/publish_queue.py`（各子命令 `-h`）。
 
 ```bash
 Q=outputs/publish-queue/q.json
-python <skill>/scripts/publish_queue.py import --file plan.csv --queue $Q   # 导入排期
-python <skill>/scripts/publish_queue.py list  --queue $Q                    # 查看队列
-python <skill>/scripts/publish_queue.py due   --queue $Q                    # 此刻到期项
-python <skill>/scripts/publish_queue.py run   --queue $Q                    # 打印到期派发计划
+easel run skill-publish-scheduler publish_queue import --file plan.csv --queue $Q   # 导入排期
+easel run skill-publish-scheduler publish_queue list  --queue $Q                    # 查看队列
+easel run skill-publish-scheduler publish_queue due   --queue $Q                    # 此刻到期项
+easel run skill-publish-scheduler publish_queue run   --queue $Q                    # 打印到期派发计划
 # 按计划逐条委派对应平台 publisher 发布，完成后回填：
-python <skill>/scripts/publish_queue.py mark  --queue $Q --id 1 --status done
+easel run skill-publish-scheduler publish_queue mark  --queue $Q --id 1 --status done
 ```
 
 ## 到期派发流程（编排）

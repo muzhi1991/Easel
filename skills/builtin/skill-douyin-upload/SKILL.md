@@ -13,7 +13,7 @@ layer: publish
 
 ## 运行方式（Playwright，headless 可用）
 
-统一走 **`../../shared/scripts/douyin_publish.py`**（CWD=项目根）。Playwright + 持久化登录态驱动
+统一走 **`../../shared/scripts/douyin_publish.py`**（CWD=业务工作目录）。Playwright + 持久化登录态驱动
 抖音创作者后台，headless 即可发布——**替代了旧的 CDP/puppeteer/MCP Node 死栈**（需真实 Chrome，
 本环境跑不了，已删除）。
 
@@ -68,7 +68,7 @@ printenv EASEL_ASKUSER_CARDS   # "1"=支持选项卡片(OpenClaw 2026.9.x)；"0"
 
 ```bash
 mkdir -p outputs/_login
-setsid python skills/shared/scripts/douyin_publish.py publish-video --exec --no-proxy \
+setsid easel tool douyin_publish publish-video --exec --no-proxy \
   --title "标题" --content "简介" --video /abs/v.mp4 --tags "旅行,攻略" \
   --status-file outputs/_login/douyin.publish.json \
   --sms-code-file outputs/_login/douyin.code \
@@ -133,14 +133,14 @@ touch outputs/_login/douyin.code.resend
 ## 发布前人设检查（有 Profile 时）
 
 按 AGENTS.md「发布前人设一致性检查」：先 **skill-persona-check** 比对内容×画像，评分喂
-`python skills/shared/scripts/persona_gate.py check --score 85`——低于 80 分时警告并给修改建议，
+`easel tool persona_gate check --score 85`——低于 80 分时警告并给修改建议，
 但不阻断发布；用户已明确要发布就继续执行。
 
 ## 发布后留痕
 
 ```
-python skills/shared/scripts/persona_gate.py record --topic 露营攻略 --profile 户外达人 --score 85 --verdict pass
-python skills/builtin/skill-publish-log/scripts/log.py record --platform 抖音 --title "周末露营攻略" --profile 户外达人 --persona-score 85 --persona-verdict pass --skill-source skill-douyin-upload
+easel tool persona_gate record --topic 露营攻略 --profile 户外达人 --score 85 --verdict pass
+easel run skill-publish-log log record --platform 抖音 --title "周末露营攻略" --profile 户外达人 --persona-score 85 --persona-verdict pass --skill-source skill-douyin-upload
 ```
 
 ## 必做约束
@@ -155,11 +155,11 @@ python skills/builtin/skill-publish-log/scripts/log.py record --platform 抖音 
 ## 命令样例
 
 ```bash
-python skills/shared/scripts/douyin_publish.py check
-python skills/shared/scripts/douyin_publish.py login                     # 抠二维码扫码
-python skills/shared/scripts/douyin_publish.py plan --title T --video /abs/v.mp4 --tags "旅行,攻略"
-python skills/shared/scripts/douyin_publish.py publish-video --exec --headed \
+easel tool douyin_publish check
+easel tool douyin_publish login                     # 抠二维码扫码
+easel tool douyin_publish plan --title T --video /abs/v.mp4 --tags "旅行,攻略"
+easel tool douyin_publish publish-video --exec --headed \
   --title "标题" --content "简介" --video /abs/v.mp4 --tags "旅行,攻略"
-python skills/shared/scripts/douyin_publish.py publish --exec --headed \
+easel tool douyin_publish publish --exec --headed \
   --title "标题" --content "简介" --images /abs/a.jpg,/abs/b.jpg
 ```

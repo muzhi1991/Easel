@@ -32,7 +32,7 @@ layer: produce
 
 ## 前置
 
-- 使用项目 `.venv/bin/python`，安装媒体适配包并在设置页配置默认转写供应商。
+- 使用`easel python`，安装媒体适配包并在设置页配置默认转写供应商。
 - 当前内网 Qwen 使用单地址组合服务（模型 qwen3-asr-aligned）：一次上传完整音轨，服务端约30秒静音处分片并串行转写/对齐，返回真实时间戳；Easel 不直接调用两个模型端点。
 - 已有可信 SRT/VTT 直接使用，不重复转写。服务失败明确报错，不自动回退或下载 Whisper。
 - 仅用户明确选择 `--provider whisper` 时使用可选本地后端；此时 `--model base` 等旧参数才生效。
@@ -40,20 +40,20 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/asr.py`、`skills/shared/scripts/video_ops.py`。
+脚本位置：`skills/shared/scripts/asr.py`、`skills/shared/scripts/video_ops.py`。
 
 ### 1. 生成字幕文件
 
 ```bash
 # 视频 → SRT（自动提取音轨 + 自动检测语言）
-.venv/bin/python skills/shared/scripts/asr.py transcribe \
+easel tool asr transcribe \
   -i input.mp4 -o outputs/主题名/input.srt --language zh
 
 # 视频 → ASS（带样式，**字号/边距按视频横竖屏自适应**）：视频输入自动探测宽高
-.venv/bin/python skills/shared/scripts/asr.py transcribe \
+easel tool asr transcribe \
   -i input.mp4 -o outputs/主题名/input.ass --format ass --language zh
 # 纯音频 → ASS：无法探测尺寸，默认竖屏 1080x1920；横屏加 --res 1920x1080
-.venv/bin/python skills/shared/scripts/asr.py transcribe \
+easel tool asr transcribe \
   -i voice.mp3 -o outputs/主题名/voice.ass --format ass --res 1920x1080
 ```
 
@@ -62,7 +62,7 @@ layer: produce
   **要带样式的硬字幕优先烧这份 ASS**（下节），比裸 SRT + 手填 force_style 更省心、且自适应。
 - 中文默认每行 ~18 字，超长自动断行/拆条；`--max-line-chars` 可调。
 - 不给 `-o` 时按输入文件名建项目目录，例如 `talk.mp4` 输出到 `outputs/talk/talk.srt`；已有项目应显式 `-o outputs/主题名/<文件名>.<format>`。
-- 查看可用模型/语言：`.venv/bin/python skills/shared/scripts/asr.py info`。
+- 查看可用模型/语言：`easel tool asr info`。
 
 ### 2.（可选）把字幕烧录进视频
 

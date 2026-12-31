@@ -40,7 +40,7 @@ layer: produce
 
 6. **合成成片**：把上面的素材写成 storyboard JSON，调合成器：
    ```bash
-   python skills/builtin/auto-short-video/scripts/assemble.py assemble \
+   easel run auto-short-video assemble assemble \
      --storyboard outputs/主题名/assets/storyboard.json \
      -o outputs/主题名/final.mp4
    ```
@@ -64,7 +64,7 @@ layer: produce
 
    长流程可在首次合成时加 `--resume`，中断后用同样的参数再次运行：
    ```bash
-   python skills/builtin/auto-short-video/scripts/assemble.py assemble --resume \
+   easel run auto-short-video assemble assemble --resume \
      --storyboard outputs/成都旅行指南/assets/storyboard.json \
      -o outputs/成都旅行指南/final.mp4
    ```

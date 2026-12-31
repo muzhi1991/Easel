@@ -8,7 +8,7 @@ layer: produce
 
 > 通用 AI 文生图 / 图生图 / 图像变体。使用已配置的生图实例，产物写入 `outputs/`。
 
-调用共享脚本 `skills/shared/scripts/ai_image.py`（使用项目 .venv）。
+调用共享脚本 `skills/shared/scripts/ai_image.py`（使用 Easel 环境）。
 本 SKILL 不索要、不回显、不写入、不提交任何真实 API key —— 凭证由本机运行环境或专用共享密钥文件提供。
 
 ## 边界（和相邻 SKILL 区分）
@@ -20,9 +20,9 @@ layer: produce
 
 ## 配置（执行前必读）
 
-> **配置检查路径铁律**：先 `cd` 到运行时说明给出的 Easel 项目根，确认当前目录有 `.env` 和 `skills/shared/scripts/ai_image.py`，再运行下列命令。不得在任何执行引擎的 workspace 或共享脚本副本中检查，也不得用 `env` / `printenv` 代替读取项目 `.env`；否则会把已配置的 `IMG_BASE_URL`/Key 误判为缺失。
+> 保持业务工作目录，先用 `easel python -m easel.media providers` 核对媒体实例，再运行本技能的配置检查。支持时显式传 `--env-file .env`。只看脱敏结果，禁止打印凭证或根据环境变量缺失推断未配置。
 
-优先查询 `.venv/bin/python -m easel.media providers`，其中 image 实例保存模型、地址与能力，`defaults.image` 是设置页默认。一个 Skill 调用多个实例，不为每个模型建 Skill。
+优先查询 `easel python -m easel.media providers`，其中 image 实例保存模型、地址与能力，`defaults.image` 是设置页默认。一个 Skill 调用多个实例，不为每个模型建 Skill。
 
 ### 模型选择规则
 
@@ -40,7 +40,7 @@ layer: produce
 ### 1. 先确认配置（离线，不发请求）
 
 ```bash
-.venv/bin/python skills/shared/scripts/ai_image.py check
+easel tool ai_image check
 ```
 
 修改原图时改用 `check --edit`。以 check 的实际输出确认默认实例后，再向用户说明所用模型。.env 中的旧模型名只描述 legacy 实例。打印当前默认实例及能力；旧配置则打印脱敏配置和自动检测模式。可加 `--provider <实例ID>` 检查指定模型。**配置未就绪就不要往下走**，直接把缺什么、怎么配告诉用户。
@@ -50,7 +50,7 @@ layer: produce
 先把用户诉求写成一条清晰的图像 Prompt（主体 + 风格 + 构图 + 光线 + 画质），再执行：
 
 ```bash
-.venv/bin/python skills/shared/scripts/ai_image.py text2img \
+easel tool ai_image text2img \
   --prompt "一只戴墨镜的柴犬，扁平插画风，明亮撞色背景，高细节" \
   --size 1024x1024 --n 1 \
   --output outputs/主题名/ai-image
@@ -71,7 +71,7 @@ Nano Banana 每次一张，编辑默认沿用原图比例，按需传 `--resolut
 基于一张输入图 + 指令生成新图（OpenAI 走 `/images/edits` multipart，可选 `--mask` 局部编辑；apimart 把输入图作参考图走生成端点）：
 
 ```bash
-.venv/bin/python skills/shared/scripts/ai_image.py img2img \
+easel tool ai_image img2img \
   --prompt "把背景换成夜晚霓虹街道，保留主体" \
   --image path/to/input.png \
   --output outputs/主题名/edited.png
@@ -82,7 +82,7 @@ Nano Banana 每次一张，编辑默认沿用原图比例，按需传 `--resolut
 由一张图生成多个变体：
 
 ```bash
-.venv/bin/python skills/shared/scripts/ai_image.py variations \
+easel tool ai_image variations \
   --image path/to/input.png --n 3 \
   --output outputs/主题名/variations
 ```

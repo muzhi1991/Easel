@@ -2,7 +2,7 @@
 
 > Easel 经典文案框架的**唯一定义源**（copywriting / post-formatter 共用），避免各处重复定义漂移。
 > 本文件只给**框架定义 + 选择规则**；各 SKILL 的应用层（copywriting 的文案类型结构模板、post-formatter 的帖子行数分配）留在各自 references 里。
-> 引用方式（CWD=项目根）：`skills/shared/references/copy-frameworks.md`。
+> 引用方式（CWD=业务工作目录）：`skills/shared/references/copy-frameworks.md`。
 
 选一个框架 = 一条内容主线；把主题拆进它的各阶段，按顺序写。框架决定"信息怎么排布"，不决定"字怎么写"。**选定后只用一个，不混用。**
 

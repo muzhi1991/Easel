@@ -58,8 +58,8 @@ layer: produce
 ## 快速开始
 
 ```bash
-python <ROOT>/skills/builtin/video-production/scripts/video_pipeline.py doctor
-python <ROOT>/skills/builtin/video-production/scripts/video_pipeline.py start --source "C:/path/raw.mp4" --brief "主题一句话"
+easel run video-production video_pipeline doctor
+easel run video-production video_pipeline start --source "C:/path/raw.mp4" --brief "主题一句话"
 ```
 
 `start` 依次做：建运行态 → 机械段（摸底 / 转录 / 分场）→ **停在需要人参与的地方**。
@@ -88,8 +88,8 @@ python <ROOT>/skills/builtin/video-production/scripts/video_pipeline.py start --
 - 写回答并续跑：
 
 ```bash
-python <ROOT>/skills/builtin/video-production/scripts/video_pipeline.py answer --id checkpoint-1 --values approve --notes "可选备注"
-python <ROOT>/skills/builtin/video-production/scripts/video_pipeline.py resume
+easel run video-production video_pipeline answer --id checkpoint-1 --values approve --notes "可选备注"
+easel run video-production video_pipeline resume
 ```
 
 ### 自由输入题（如 need-design-table）

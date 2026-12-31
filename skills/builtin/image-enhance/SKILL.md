@@ -27,19 +27,19 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/img_enhance.py`（`enhance -h` 看参数）。
+脚本位置：`skills/shared/scripts/img_enhance.py`（`enhance -h` 看参数）。
 
 ```bash
 # 一键增强 + 2 倍放大（最常用）
-python skills/shared/scripts/img_enhance.py enhance -i blurry.jpg \
+easel tool img_enhance enhance -i blurry.jpg \
   -o outputs/主题名/out.jpg --scale 2 --auto
 
 # 噪点多的照片：去噪 + 4 倍 + 强锐化
-python skills/shared/scripts/img_enhance.py enhance -i photo.jpg \
+easel tool img_enhance enhance -i photo.jpg \
   -o outputs/主题名/out.png --scale 4 --denoise --sharpen 1.5
 
 # 只调色不放大（偏暗/发灰的图）
-python skills/shared/scripts/img_enhance.py enhance -i img.jpg \
+easel tool img_enhance enhance -i img.jpg \
   -o outputs/主题名/out.jpg --scale 1 --auto
 ```
 

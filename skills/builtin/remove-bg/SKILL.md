@@ -16,7 +16,7 @@ layer: produce
 
 首次运行自动下载模型（~4-170MB，视模型而定），需外网代理（脚本读 `EASEL_PROXY`/`http(s)_proxy`，未设则直连）。先自检：
 ```bash
-python skills/shared/scripts/remove_bg.py check
+easel tool remove_bg check
 ```
 
 ## 输入
@@ -34,23 +34,23 @@ python skills/shared/scripts/remove_bg.py check
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/remove_bg.py`（`remove -h` 看参数）。
+脚本位置：`skills/shared/scripts/remove_bg.py`（`remove -h` 看参数）。
 
 ```bash
 # 透明背景（务必输出 .png）
-python skills/shared/scripts/remove_bg.py remove -i product.jpg \
+easel tool remove_bg remove -i product.jpg \
   -o outputs/主题名/cutout.png
 
 # 电商白底主图
-python skills/shared/scripts/remove_bg.py remove -i product.jpg \
+easel tool remove_bg remove -i product.jpg \
   -o outputs/主题名/white.jpg --bg-color white
 
 # 换新场景背景
-python skills/shared/scripts/remove_bg.py remove -i person.jpg \
+easel tool remove_bg remove -i person.jpg \
   -o outputs/主题名/scene.png --bg-image scene.jpg
 
 # 人像 + 毛发边缘细腻
-python skills/shared/scripts/remove_bg.py remove -i portrait.jpg \
+easel tool remove_bg remove -i portrait.jpg \
   -o outputs/主题名/cut.png --model u2net_human_seg --alpha-matting
 ```
 

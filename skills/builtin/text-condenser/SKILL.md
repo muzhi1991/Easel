@@ -47,7 +47,7 @@ layer: produce
 
 ### Step 1 — 原文分析
 
-1. 统计原文字数：`python3 skills/shared/scripts/wordcount.py count -f <原文>`（或经 stdin 传入）
+1. 统计原文字数：`easel tool wordcount count -f <原文>`（或经 stdin 传入）
 2. 提取核心信息结构：
    - 中心论点 / 核心事实
    - 关键论据 / 支撑数据
@@ -73,7 +73,7 @@ layer: produce
 **strict 模式（脚本兜底，闭环调整）：**
 1. 先裁到目标字数的 120%
 2. 逐句精简，去掉每句中可删的词
-3. **调用脚本校验**：`python3 skills/shared/scripts/wordcount.py check --target <N> -f <文件>`（或经 stdin 传入）
+3. **调用脚本校验**：`easel tool wordcount check --target <N> -f <文件>`（或经 stdin 传入）
    - 退出码 0 = 达标；非 0 = 未达标，脚本会给出「还需增/删 X 字」
    - 平台硬限制默认 ±5%，可用 `--tolerance` 调整（如 `--tolerance 0.1`）
 4. **未达标则继续改写并重新 check，直到脚本判定 pass（退出码 0）**，不得凭感觉收尾

@@ -31,16 +31,16 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/subtitle_ops.py`（每个子命令支持 `-h`）。
+脚本位置：`skills/shared/scripts/subtitle_ops.py`（每个子命令支持 `-h`）。
 
 ### 1. 提取待译文本
 ```bash
-python skills/shared/scripts/subtitle_ops.py extract -i <字幕> -o /tmp/st_lines.txt
+easel tool subtitle_ops extract -i <字幕> -o outputs/主题名/assets/st_lines.txt
 ```
 每条字幕一行、行号与顺序固定。**记住总行数 N。**
 
 ### 2. 逐行翻译（你来做）
-读 `/tmp/st_lines.txt`，逐行翻译成目标语言，写入 `/tmp/st_trans.txt`：
+读 `outputs/主题名/assets/st_lines.txt`，逐行翻译成目标语言，写入 `outputs/主题名/assets/st_trans.txt`：
 - **行数必须严格等于 N，顺序一一对应，不增删空行、不合并、不拆行**（脚本会校验，不一致直接报错）。
 - 一行内如原文有多句，整合成一行译文，不要拆成多行。
 - 语气/术语按内容领域走；口语内容译得自然口语，书面内容译得书面。
@@ -49,15 +49,15 @@ python skills/shared/scripts/subtitle_ops.py extract -i <字幕> -o /tmp/st_line
 ### 3. 合并成双语 / 纯译文字幕
 ```bash
 # 双语 SRT（原文在上，译文在下）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans outputs/主题名/assets/st_trans.txt \
   -o outputs/主题名/<名>-bilingual.srt
 
 # 双语 ASS（原文白色较大 / 译文黄色略小，样式更佳，推荐用于硬烧录）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans outputs/主题名/assets/st_trans.txt \
   -o outputs/主题名/<名>-bilingual.ass --format ass
 
 # 纯译文（不保留原文）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans outputs/主题名/assets/st_trans.txt \
   -o outputs/主题名/<名>-<lang>.srt --trans-only
 ```
 `--order trans-top` 可让译文在上。
@@ -65,21 +65,21 @@ python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_t
 ### 4.（可选）烧录进视频
 ```bash
 # 硬烧录（烧进画面，推荐用 .ass 保留双语样式）
-python skills/shared/scripts/subtitle_ops.py burn -i <视频> \
+easel tool subtitle_ops burn -i <视频> \
   --sub outputs/主题名/<名>-bilingual.ass \
   -o outputs/主题名/<名>-sub.mp4
 
 # 软挂载（可在播放器开关，不改画面；mp4→mov_text，mkv→srt）
-python skills/shared/scripts/subtitle_ops.py burn -i <视频> \
+easel tool subtitle_ops burn -i <视频> \
   --sub outputs/主题名/<名>-bilingual.srt \
   -o outputs/主题名/<名>-sub.mp4 --soft
 ```
 
 ## 其它子命令
 
-- `parse -i <字幕> [-o out.json]` — 解析成 JSON（含时间轴），供程序化处理或核对。
+- `parse -i <字幕> [-o outputs/主题名/out.json]` — 解析成 JSON（含时间轴），供程序化处理或核对。
 - `build --json <cues.json> -o <字幕>` — 从 JSON（cue 带 `text` 与可选 `trans`）构建，适合批量/整段翻译回填。
-- `convert -i a.srt -o b.vtt` — 格式互转（srt ↔ vtt ↔ ass）。
+- `convert -i a.srt -o outputs/主题名/b.vtt` — 格式互转（srt ↔ vtt ↔ ass）。
 
 ## 规则
 

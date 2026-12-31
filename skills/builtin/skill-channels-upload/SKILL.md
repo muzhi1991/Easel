@@ -24,11 +24,10 @@ layer: publish
 ## 执行
 
 ```bash
-ROOT=<项目根>; WP=$ROOT/skills/shared/scripts/web_publisher.py
-python $WP check
-python $WP login   --platform weixin-channels           # 微信扫码
-python $WP plan    --platform weixin-channels --media out.mp4 --title "标题"
-python $WP publish --platform weixin-channels --media out.mp4 --title "标题" --exec --headed
+easel tool web_publisher check
+easel tool web_publisher login   --platform weixin-channels           # 微信扫码
+easel tool web_publisher plan    --platform weixin-channels --media out.mp4 --title "标题"
+easel tool web_publisher publish --platform weixin-channels --media out.mp4 --title "标题" --exec --headed
 ```
 
 ## Profile 感知

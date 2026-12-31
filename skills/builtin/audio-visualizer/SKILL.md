@@ -29,20 +29,20 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/audio_viz.py`（`render -h` 看参数）。
+脚本位置：`skills/shared/scripts/audio_viz.py`（`render -h` 看参数）。
 
 ```bash
 # 音乐/金句：CQT 音乐频谱（随音符跳动，最好看）
-python skills/shared/scripts/audio_viz.py render -i clip.mp3 \
+easel tool audio_viz render -i clip.mp3 \
   -o outputs/主题名/out.mp4 --mode cqt --title "本期金句" --cover cover.jpg
 
 # 播客口播：底部波形条 + 封面
-python skills/shared/scripts/audio_viz.py render -i podcast.mp3 \
+easel tool audio_viz render -i podcast.mp3 \
   -o outputs/主题名/out.mp4 --mode waves --cover avatar.png --size 1080x1920
 
 # 律动柱状 / 滚动声谱
-python skills/shared/scripts/audio_viz.py render -i song.mp3 -o out.mp4 --mode bars
-python skills/shared/scripts/audio_viz.py render -i song.mp3 -o out.mp4 --mode spectrum
+easel tool audio_viz render -i song.mp3 -o outputs/主题名/out.mp4 --mode bars
+easel tool audio_viz render -i song.mp3 -o outputs/主题名/out.mp4 --mode spectrum
 ```
 
 ## 模式怎么选

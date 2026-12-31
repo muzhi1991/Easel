@@ -13,7 +13,7 @@ layer: publish
 
 ## 运行方式（Playwright，headless 可用）
 
-统一走确定性脚本 **`../../shared/scripts/xhs_publish.py`**（CWD=项目根）。它用 Playwright +
+统一走确定性脚本 **`../../shared/scripts/xhs_publish.py`**（CWD=业务工作目录）。它用 Playwright +
 持久化登录态驱动小红书创作者后台，headless 即可发布——**替代了旧的 CDP-to-真实Chrome 死栈**
 （那套需桌面 Chrome，本环境跑不了，已删除）。
 
@@ -67,15 +67,15 @@ check（环境就绪？）
 ## 发布前人设检查（有 Profile 时）
 
 按 AGENTS.md「发布前人设一致性检查」：先用 **skill-persona-check** 比对待发内容 × 画像，评分喂
-`python skills/shared/scripts/persona_gate.py check --score 85`——低于 80 分时告知分数、偏离点和
+`easel tool persona_gate check --score 85`——低于 80 分时告知分数、偏离点和
 修改建议，但不阻断发布；用户已明确要发布就继续执行。
 
 ## 发布后留痕（供监控/归因）
 
 ```
-python skills/shared/scripts/persona_gate.py record --topic 露营攻略 --profile 户外达人 \
+easel tool persona_gate record --topic 露营攻略 --profile 户外达人 \
   --score 85 --verdict pass
-python skills/builtin/skill-publish-log/scripts/log.py record --platform 小红书 \
+easel run skill-publish-log log record --platform 小红书 \
   --title "周末露营攻略" --profile 户外达人 --persona-score 85 --persona-verdict pass --skill-source skill-xhs-publisher
 ```
 

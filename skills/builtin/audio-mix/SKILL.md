@@ -30,20 +30,20 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/audio_mix.py`（`mix -h` 看参数）。
+脚本位置：`skills/shared/scripts/audio_mix.py`（`mix -h` 看参数）。
 
 ```bash
 # 旁白 + BGM（默认自动闪避，BGM 循环补足到旁白长度）
-python skills/shared/scripts/audio_mix.py mix \
+easel tool audio_mix mix \
   --voice narration.mp3 --bgm music.mp3 --bgm-volume 0.25 \
   -o outputs/主题名/final.mp3
 
 # 关闭闪避（纯叠加）
-python skills/shared/scripts/audio_mix.py mix --voice v.mp3 --bgm m.mp3 --no-duck -o out.mp3
+easel tool audio_mix mix --voice v.mp3 --bgm m.mp3 --no-duck -o outputs/主题名/out.mp3
 
 # 旁白 + 定时音效（第 3.5s 一个叮，第 8s 一个 whoosh）
-python skills/shared/scripts/audio_mix.py mix --voice v.mp3 \
-  --sfx ding.wav --sfx-at 3.5 --sfx whoosh.wav --sfx-at 8 -o out.mp3
+easel tool audio_mix mix --voice v.mp3 \
+  --sfx ding.wav --sfx-at 3.5 --sfx whoosh.wav --sfx-at 8 -o outputs/主题名/out.mp3
 ```
 
 ## 调参

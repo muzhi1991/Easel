@@ -26,20 +26,20 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/meme_ops.py`（`make -h` 看参数）。
+脚本位置：`skills/shared/scripts/meme_ops.py`（`make -h` 看参数）。
 
 ```bash
 # 经典上下大字（白字黑边叠图上）
-python skills/shared/scripts/meme_ops.py make -i cat.jpg \
+easel tool meme_ops make -i cat.jpg \
   -o outputs/主题名/out.jpg --top "老板说" --bottom "这个需求很简单"
 
 # 反应图：顶部配文条（"当…的时候"格式）
-python skills/shared/scripts/meme_ops.py make -i react.jpg \
+easel tool meme_ops make -i react.jpg \
   -o outputs/主题名/out.jpg --layout top-bar \
   --caption "当我周一早上打开电脑看到一堆消息"
 
 # 底部黑条白字
-python skills/shared/scripts/meme_ops.py make -i img.jpg -o out.png \
+easel tool meme_ops make -i img.jpg -o outputs/主题名/out.png \
   --layout bottom-bar --caption "这就是生活" --bar-color black --text-color white
 ```
 

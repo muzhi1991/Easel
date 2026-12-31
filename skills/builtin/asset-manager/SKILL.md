@@ -105,16 +105,15 @@ layer: general
 
 2. 统一入口（默认 `--root outputs`）：
    ```bash
-   S=skills/builtin/asset-manager/scripts/assets.py
-   python3 $S scan                                    # 生成/更新 INDEX.json
-   python3 $S search "关键词" --platform xiaohongshu --type card --date this-week
-   python3 $S search --tag 护肤,种草                   # 标签需全部命中
-   python3 $S list --platform weibo                    # 素材清单
-   python3 $S report                                   # 类型/平台/日期分布
-   python3 $S tag "招人贴/card_1.png" --add 护肤,小红书 --remove 草稿
-   python3 $S archive                                  # 预览归档计划（dry-run）
-   python3 $S archive --apply                          # 确认后真正移动
-   python3 $S archive 招人贴 --apply                    # 只归档某目录/文件
+   easel run asset-manager assets scan                                    # 生成/更新 INDEX.json
+   easel run asset-manager assets search "关键词" --platform xiaohongshu --type card --date this-week
+   easel run asset-manager assets search --tag 护肤,种草                   # 标签需全部命中
+   easel run asset-manager assets list --platform weibo                    # 素材清单
+   easel run asset-manager assets report                                   # 类型/平台/日期分布
+   easel run asset-manager assets tag "招人贴/card_1.png" --add 护肤,小红书 --remove 草稿
+   easel run asset-manager assets archive                                  # 预览归档计划（dry-run）
+   easel run asset-manager assets archive --apply                          # 确认后真正移动
+   easel run asset-manager assets archive 招人贴 --apply                    # 只归档某目录/文件
    ```
 
 3. **归档规则**：文件被移动到 `outputs/{日期}/{平台}/{类型}/`。日期取自文件名中的

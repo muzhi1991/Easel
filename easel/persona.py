@@ -133,7 +133,7 @@ def hermes_turn(message: str, name: str | None, *, context: str = "", manual: bo
     scope = name or "通用模式"
     lines = [
         f"当前画像：{scope}",
-        f"原稿与素材：outputs/ 指向 {data_root(project_root) / 'outputs'}。保持业务工作目录，脚本用绝对路径。",
+        f"原稿与素材：outputs/ 指向 {data_root(project_root) / 'outputs'}。保持业务工作目录，用 easel tool、easel run 或 easel python。",
         f"记忆范围：profiles/{name}/memory.md" if name else "记忆范围：不使用画像专属记忆",
         f"账号范围：仅使用{scope}绑定的账号",
         f"工具权限：{sandbox}，" + ("命令和文件编辑已授权" if auto else "按需询问"),
@@ -149,7 +149,7 @@ def hermes_turn(message: str, name: str | None, *, context: str = "", manual: bo
         "<easel_context>\n" + escape("\n".join(lines)) + "\n</easel_context>\n\n"
         "<easel_reminder>\n"
         "简单交流直接回答。执行任务（含只读核查）先在本轮重新读取对应技能，"
-        f"项目技能从 {skills} 下读取 SKILL.md。操作和验收只按当前版本执行，"
+        f"优先加载当前技能，内置技能来源为 {skills}，加载失败时从这里读取 SKILL.md。操作和验收只按当前版本执行，"
         "不要沿用旧消息里的规则、技能摘录或助手结论。\n"
         "续办先找用户对该作品的原要求和明确变更，结合原稿核对。"
         "把上次做法、助手结论和当前实测分开，按最新技能逐项验证后再下结论。\n"

@@ -69,7 +69,7 @@ layer: plan
    - 未来冲击 (Future shock)
 3. **逐条校验** — 每条 Hook 必须通过以下检查：
    - **每行 ≤40 字符**：用脚本取确定性字数，不靠肉眼数。把每一行喂给
-     `python3 skills/shared/scripts/wordcount.py count`（stdin 传入），读
+     `easel tool wordcount count`（stdin 传入），读
      `social_count` 字段（社媒计数口径 = 中文字符 + 英文单词 + 数字串 + 标点）。
      超过 40 就据结果压缩该行后重数，直到 `social_count ≤ 40`。
    - 开场行不含问号

@@ -11,6 +11,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from easel.commands.runtime import ARG_COUNTS, relative_script
+
 SKILLS = ROOT / "skills" / "builtin"
 FENCE_RE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.S)
 OPTION_RE = re.compile(r"(?<!\S)(--[a-zA-Z][a-zA-Z0-9-]*|-[a-zA-Z])")
@@ -29,6 +32,15 @@ def commands(path: Path):
             except ValueError:
                 continue
             for index, token in enumerate(tokens[:-1]):
+                if token == "easel" and tokens[index + 1] in {"run", "tool"}:
+                    action, *args = tokens[index + 1:]
+                    count = ARG_COUNTS[action]
+                    try:
+                        path = relative_script(*reversed(args[:count])) if len(args) >= count else None
+                    except ValueError:
+                        path = None
+                    yield line, [str(path or "skills/INVALID-COMMAND"), *args[count:]]
+                    break
                 if token in {"python", "python3"} and tokens[index + 1].endswith(".py"):
                     yield line, tokens[index + 1 :]
                     break
@@ -71,6 +83,13 @@ def cli_schema(script: Path) -> tuple[set[str], set[str]]:
             arg = node.args[0]
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 subcommands.add(arg.value)
+    # This wrapper parses its own options then forwards the rest to the
+    # verifier, renderer or vendored paper extraction tools.
+    if script.name == "easel_video.py" and script.parent.parent.name == "real-lab-paper2video-v1":
+        tools = script.parent.parent / "vendor/paper2assets/scripts"
+        for child in [script.with_name("verify_video.py"), *tools.glob("*.py")]:
+            options.update(cli_schema(child)[0])
+        options.update(OPTION_RE.findall(script.with_name("render.cjs").read_text().replace("'", " ")))
     return options, subcommands
 
 

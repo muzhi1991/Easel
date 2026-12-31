@@ -29,12 +29,12 @@ layer: publish
 脚本：`../../shared/scripts/web_publisher.py`（各子命令 `-h`）。
 
 ```bash
-python <ROOT>/skills/shared/scripts/web_publisher.py check
-python <ROOT>/skills/shared/scripts/web_publisher.py login   --platform kuaishou
-python <ROOT>/skills/shared/scripts/web_publisher.py plan    --platform kuaishou \
+easel tool web_publisher check
+easel tool web_publisher login   --platform kuaishou
+easel tool web_publisher plan    --platform kuaishou \
   --media out.mp4 --title "标题" --tags "#恐怖故事 #都市怪谈 #灵异事件"
 # 有头执行，便于首次核对选择器：
-python <ROOT>/skills/shared/scripts/web_publisher.py publish --platform kuaishou \
+easel tool web_publisher publish --platform kuaishou \
   --media out.mp4 --title "标题" --tags "#话题1 #话题2 #话题3 #话题4" --exec --headed
 ```
 

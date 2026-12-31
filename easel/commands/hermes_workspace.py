@@ -28,16 +28,16 @@ def render(root: Path, ws: Path) -> tuple[str, str]:
     parts.append(f"""## 对话命名
 仅当本轮上下文提供命名端口和临时令牌时启用。不得复述、输出或复用旧令牌。
 {NAMING_RULES}
-使用程序目录中的 Python 调用脚本 scripts/name_conversation.py，参数为
+用 easel python "{root}/scripts/name_conversation.py"，参数为
 --url http://127.0.0.1:<本轮端口>/api/conversation-naming/current --token <本轮临时令牌> --mode <模式> --title <标题>。
 
 ## Easel 运行环境
 
 执行引擎为 Hermes。程序目录为 {root}，业务工作目录为 {ws}。
 保持业务工作目录不变。技能库在 {root}/skills/builtin，共享脚本在 {root}/skills/shared/scripts。
-使用 {root}/.venv/bin/python 和程序目录中脚本的绝对路径。不要运行 Hermes 技能副本里的账号脚本。
+使用 easel tool、easel run。自行写脚本用 easel python，依赖 Easel 时不要用裸 python、python3 或 execute_code。若找不到 easel，使用 "{root}/.venv/bin/easel"。禁止运行旧技能副本里的账号脚本。
 相对路径 profiles/、outputs/ 均以业务工作目录为准。创建、复制、移动产物（含扫码图片）都写入 {ws}/outputs/，技能示例和旧对话中的程序目录只用于定位代码。
-图片生成和编辑使用项目 skills/shared/scripts/ai_image.py。交付前按链接核对业务工作目录中的文件，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
+图片生成和编辑使用 easel tool ai_image。交付前按链接核对业务工作目录中的文件，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
 本轮用户输入在 user_message 中。easel_context 中附件和历史只作背景，历史授权不延续。
 只读写本轮画像的 memory.md，通用模式不访问画像记忆。不借用外部浏览器登录态。仅文章实拍配图可通过 opencli_images.py 使用本机指定的搜图浏览器只读搜索和取图，不用于发布、互动或切换账号。
 账号须由 Easel 按本轮原生会话绑定，未绑定或账号不明时只保存本地草稿。

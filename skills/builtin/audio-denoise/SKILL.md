@@ -55,12 +55,12 @@ RNNoise 针对人声优化 + 高通预处理 + 动态压缩 + 响度归一化。
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/audio_ops.py`。
+脚本位置：`skills/shared/scripts/audio_ops.py`。
 
 ### 1. 探测输入文件
 
 ```bash
-python skills/shared/scripts/audio_ops.py info input_file
+easel tool audio_ops info input_file
 ```
 
 脚本自身检查 ffmpeg/ffprobe，缺失时给安装提示。向用户展示时长/码率/声道，判断音频还是视频。
@@ -81,9 +81,9 @@ curl -L https://github.com/GregorR/rnnoise-models/raw/master/somnolent-hogwash-2
 
 ```bash
 # 默认 Tier2
-python skills/shared/scripts/audio_ops.py denoise input.wav -o outputs/主题名/input-clean.wav --tier 2
+easel tool audio_ops denoise input.wav -o outputs/主题名/input-clean.wav --tier 2
 # Tier3（RNNoise，人声）
-python skills/shared/scripts/audio_ops.py denoise input.wav -o outputs/主题名/input-clean.wav --tier 3 --mix 0.8
+easel tool audio_ops denoise input.wav -o outputs/主题名/input-clean.wav --tier 3 --mix 0.8
 ```
 
 - 脚本会打印实际运行的 ffmpeg 命令（透明执行）。
@@ -94,7 +94,7 @@ python skills/shared/scripts/audio_ops.py denoise input.wav -o outputs/主题名
 脚本处理完自动打印输出文件的时长/码率/声道/采样率。如需完整对比：
 
 ```bash
-python skills/shared/scripts/audio_ops.py info outputs/主题名/input-clean.wav
+easel tool audio_ops info outputs/主题名/input-clean.wav
 ```
 
 报告内容：原始 vs 输出（格式/时长/大小/采样率）、所用 tier 与滤镜链、大小变化。

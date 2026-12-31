@@ -14,7 +14,7 @@ layer: produce
 **不要现场手拼 ffmpeg 命令**——脚本已处理音画同步、字体路径、编码默认值、
 错误捕获等易错点。
 
-> 从项目根目录运行。脚本相对路径：`skills/shared/scripts/video_ops.py`。
+> 从业务工作目录执行。脚本相对路径：`skills/shared/scripts/video_ops.py`。
 > 每个子命令都支持 `-h` 查看参数。
 
 ## 输入
@@ -35,7 +35,7 @@ layer: produce
 
 ## 子命令速查
 
-先 `python skills/shared/scripts/video_ops.py info -i <视频>` 看清源信息，再操作。
+先 `easel tool video_ops info -i <视频>` 看清源信息，再操作。
 
 | 子命令 | 用途 | 关键参数 |
 |--------|------|----------|
@@ -59,32 +59,31 @@ bottom-left bottom-right`。中文字体自动探测（wqy-microhei / Noto CJK�
 ## 常用示例
 
 ```bash
-V=skills/shared/scripts/video_ops.py
 
 # 裁剪 00:02:00–00:15:00
-python $V cut -i in.mp4 -o out.mp4 --start 00:02:00 --end 00:15:00
+easel tool video_ops cut -i in.mp4 -o outputs/主题名/out.mp4 --start 00:02:00 --end 00:15:00
 
 # 横版转竖版（社媒竖版转制刚需）：补边不裁 or 裁切填满
-python $V aspect -i in.mp4 -o vertical.mp4 --ratio 9:16 --mode pad
-python $V aspect -i in.mp4 -o vertical.mp4 --ratio 9:16 --mode crop
+easel tool video_ops aspect -i in.mp4 -o outputs/主题名/vertical.mp4 --ratio 9:16 --mode pad
+easel tool video_ops aspect -i in.mp4 -o outputs/主题名/vertical.mp4 --ratio 9:16 --mode crop
 
 # 去静音 + 1.25 倍速（先跳切再变速）
-python $V silence-cut -i in.mp4 -o t.mp4
-python $V speed -i t.mp4 -o out.mp4 --factor 1.25
+easel tool video_ops silence-cut -i in.mp4 -o outputs/主题名/t.mp4
+easel tool video_ops speed -i outputs/主题名/t.mp4 -o outputs/主题名/out.mp4 --factor 1.25
 
 # 第 3 秒抽帧做封面
-python $V frame -i in.mp4 -o cover.jpg --time 00:00:03 --width 1080
+easel tool video_ops frame -i in.mp4 -o outputs/主题名/cover.jpg --time 00:00:03 --width 1080
 
 # 2–6 秒转 GIF
-python $V gif -i in.mp4 -o clip.gif --start 2 --end 6 --fps 12 --width 480
+easel tool video_ops gif -i in.mp4 -o outputs/主题名/clip.gif --start 2 --end 6 --fps 12 --width 480
 
 # 60 秒处叠 5 秒"关注我"字幕（底部带框）
-python $V text -i in.mp4 -o out.mp4 --text "关注我" --position bottom --box --start 60 --end 65
+easel tool video_ops text -i in.mp4 -o outputs/主题名/out.mp4 --text "关注我" --position bottom --box --start 60 --end 65
 
 # 加 BGM（原声 1.0 / BGM 0.3）、加右下角水印、压缩
-python $V bgm -i in.mp4 -o out.mp4 --music bgm.mp3 --music-volume 0.3
-python $V watermark -i in.mp4 -o out.mp4 --logo logo.png --position bottom-right --width 120
-python $V compress -i in.mp4 -o small.mp4 --crf 26 --scale 720
+easel tool video_ops bgm -i in.mp4 -o outputs/主题名/out.mp4 --music bgm.mp3 --music-volume 0.3
+easel tool video_ops watermark -i in.mp4 -o outputs/主题名/out.mp4 --logo logo.png --position bottom-right --width 120
+easel tool video_ops compress -i in.mp4 -o outputs/主题名/small.mp4 --crf 26 --scale 720
 ```
 
 ## 组合操作

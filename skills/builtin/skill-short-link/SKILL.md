@@ -23,19 +23,19 @@ layer: publish
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-short-link/scripts/shortlink.py`（各子命令 `-h`）。
+脚本位置：`scripts/shortlink.py`（各子命令 `-h`）。
 
 ```bash
 # 一步到位：拼 UTM + 缩短（最常用）
-python <skill>/scripts/shortlink.py both --url "https://shop.example.com/item/123" \
+easel run skill-short-link shortlink both --url "https://shop.example.com/item/123" \
   --source xiaohongshu --medium social --campaign 618
 
 # 只拼 UTM 参数
-python <skill>/scripts/shortlink.py utm --url "https://a.com/p" \
+easel run skill-short-link shortlink utm --url "https://a.com/p" \
   --source douyin --medium video --campaign summer --content 视频A
 
 # 只缩短
-python <skill>/scripts/shortlink.py short --url "https://a.com/very/long/url" --provider tinyurl
+easel run skill-short-link shortlink short --url "https://a.com/very/long/url" --provider tinyurl
 ```
 
 - 默认短链服务 `tinyurl`（最稳、任意 URL 均可）；也可 `--provider isgd`/`vgd`（支持 `--alias` 自定义短码，

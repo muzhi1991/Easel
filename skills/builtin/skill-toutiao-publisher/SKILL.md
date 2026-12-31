@@ -12,7 +12,7 @@ layer: publish
 # skill-toutiao-publisher（发布层 · 今日头条图文）
 
 > 把图文内容发布到今日头条（头条号后台 mp.toutiao.com）。
-> 核心脚本：`scripts/toutiao_publish.py`（CWD=项目根）。平台约束与改版应对见 `references/platform-specs.md` 与 `references/publish-flow.md`。
+> 核心脚本：`scripts/toutiao_publish.py`（CWD=业务工作目录）。平台约束与改版应对见 `references/platform-specs.md` 与 `references/publish-flow.md`。
 
 ---
 
@@ -44,7 +44,7 @@ layer: publish
 ### 一、前置：登录头条号（首次或登录态失效时）
 
 ```bash
-python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py --login
+easel run skill-toutiao-publisher toutiao_publish --login
 ```
 
 浏览器弹窗扫码，登录态持久化在 `~/.easel-browser-profiles/ToutiaoProfile`（与小红书/知乎/公众号 publisher 同款方案，后续免登录）。
@@ -66,7 +66,7 @@ python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py --login
 ### 三、先跑 dry-run（默认，不发布）
 
 ```bash
-python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
+easel run skill-toutiao-publisher toutiao_publish \
   --input outputs/主题名/article.md --title "文章标题" --tags "AI,效率工具"
 ```
 
@@ -81,17 +81,17 @@ python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
 ```bash
 # 存草稿（推荐先存草稿，登录后台复核后再发）
 # 头条号草稿自动保存：--draft = 填完就停，等平台自动存进草稿箱，不点「预览并发布」
-python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
+easel run skill-toutiao-publisher toutiao_publish \
   --input outputs/主题名/article.md --title "文章标题" \
   --tags "AI,效率工具" --cover outputs/主题名/cover.png --exec --draft
 
 # 带插图直接发布
-python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
+easel run skill-toutiao-publisher toutiao_publish \
   --input outputs/主题名/article.md --title "文章标题" \
   --images outputs/主题名/图1.png,outputs/主题名/图2.png --exec
 
 # 直接发布
-python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
+easel run skill-toutiao-publisher toutiao_publish \
   --input outputs/主题名/article.md --title "文章标题" --exec
 ```
 
@@ -101,7 +101,7 @@ python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
 ### 六、留痕与通知
 
 ```bash
-python skills/shared/scripts/manifest.py record --topic <主题> --layer publish \
+easel tool manifest record --topic <主题> --layer publish \
   --skill toutiao-publisher --outputs article.md --summary "已发头条：<标题>"
 ```
 

@@ -27,23 +27,23 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/chromakey.py`（`key -h` 看参数）。
+脚本位置：`skills/shared/scripts/chromakey.py`（`key -h` 看参数）。
 
 ```bash
 # 合成到图片背景
-python skills/shared/scripts/chromakey.py key -i <绿幕视频> \
+easel tool chromakey key -i <绿幕视频> \
   --bg <背景图> -o outputs/主题名/<名>-composited.mp4
 
 # 合成到视频背景（背景自动循环补足）
-python skills/shared/scripts/chromakey.py key -i <绿幕视频> \
+easel tool chromakey key -i <绿幕视频> \
   --bg <背景视频> -o outputs/主题名/<名>.mp4
 
 # 合成到纯色背景
-python skills/shared/scripts/chromakey.py key -i <绿幕视频> \
+easel tool chromakey key -i <绿幕视频> \
   --bg-color white -o outputs/主题名/<名>.mp4
 
 # 背景=前景自身放大模糊（虚化景深感）
-python skills/shared/scripts/chromakey.py key -i <绿幕视频> \
+easel tool chromakey key -i <绿幕视频> \
   --bg-blur -o outputs/主题名/<名>.mp4
 ```
 

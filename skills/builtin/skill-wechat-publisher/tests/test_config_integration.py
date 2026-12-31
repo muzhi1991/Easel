@@ -14,9 +14,19 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def isolated_program(tmp_path, monkeypatch):
+    # The real checkout may be enrolled in a business workspace. Give config.py
+    # a complete, unenrolled installation and Bun the test interpreter.
+    root = Path(__file__).resolve().parents[4]
+    shutil.copytree(root / "easel", tmp_path / "easel", ignore=shutil.ignore_patterns("__pycache__"))
+    monkeypatch.delenv("EASEL_ROOT", raising=False)
+    monkeypatch.setenv("PATH", str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"])
+
+
 def _prepare_isolated_skill_root(tmp_path: Path) -> tuple[Path, Path, Path]:
     repo_root = Path(__file__).resolve().parents[1]
-    skill_root = tmp_path / "skill"
+    skill_root = tmp_path / "skills/builtin/skill-wechat-publisher"
     scripts_dir = skill_root / "scripts"
     scripts_dir.mkdir(parents=True)
 
@@ -156,7 +166,7 @@ def test_bun_load_env_uses_skill_root_yaml_only(tmp_path):
 
     result = subprocess.run(
         ["bun", "--eval", code],
-        cwd=tmp_path / "skill",
+        cwd=tmp_path / "skills/builtin/skill-wechat-publisher",
         env={"PATH": os.environ["PATH"], "HOME": str(home_dir)},
         capture_output=True,
         text=True,
@@ -172,7 +182,7 @@ def test_bun_load_env_uses_skill_root_yaml_only(tmp_path):
 @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is not installed")
 def test_bun_load_env_prefers_canonical_yaml_over_ambient_provider_env(tmp_path):
     """baoyu_image_gen_core.loadEnv() should let canonical YAML override conflicting shell provider env."""
-    skill_root = tmp_path / "skill"
+    skill_root = tmp_path / "skills/builtin/skill-wechat-publisher"
     scripts_dir = skill_root / "scripts"
     scripts_dir.mkdir(parents=True)
 
@@ -234,7 +244,7 @@ def test_bun_load_env_prefers_canonical_yaml_over_ambient_provider_env(tmp_path)
 
 def test_generate_image_uses_global_generator_when_accounts_are_incomplete(tmp_path):
     """generate_image.py should still honor global image_generation.generator when account config is unavailable."""
-    skill_root = tmp_path / "skill"
+    skill_root = tmp_path / "skills/builtin/skill-wechat-publisher"
     scripts_dir = skill_root / "scripts"
     scripts_dir.mkdir(parents=True)
 
@@ -281,7 +291,7 @@ def test_generate_image_uses_global_generator_when_accounts_are_incomplete(tmp_p
 @pytest.mark.skipif(shutil.which("bun") is None, reason="bun is not installed")
 def test_bun_load_env_does_not_mask_invalid_skill_root_yaml(tmp_path, yaml_text):
     """baoyu_image_gen_core.loadEnv() should fail on invalid or empty skill-root YAML even if shell provider env exists."""
-    skill_root = tmp_path / "skill"
+    skill_root = tmp_path / "skills/builtin/skill-wechat-publisher"
     scripts_dir = skill_root / "scripts"
     scripts_dir.mkdir(parents=True)
 

@@ -14,11 +14,11 @@ layer: produce
 
 ## 前置：配置 API key
 
-> **配置检查路径铁律**：先 `cd` 到运行时说明给出的 Easel 项目根，确认当前目录有 `.env` 和 `skills/shared/scripts/`，再运行注册表、`check`、`enroll` 或 `clone`。不得改用 workspace 的共享脚本副本，也不得以 `env` / `printenv` 没显示变量为由判断 `VOICE_BASE_URL`/Key 缺失。`check` 支持时显式传 `--env-file .env`。
+> 保持业务工作目录，先用 `easel python -m easel.media providers` 核对媒体实例，再运行本技能的配置检查。支持时显式传 `--env-file .env`。只看脱敏结果，禁止打印凭证或根据环境变量缺失推断未配置。
 
 选 provider 并在 `.env` 填 key，再 `check` 离线校验：
 ```bash
-python skills/shared/scripts/voice_clone.py check --provider minimax --env-file .env
+easel tool voice_clone check --provider minimax --env-file .env
 ```
 
 | provider | 服务 | .env 需配 |
@@ -46,22 +46,22 @@ python skills/shared/scripts/voice_clone.py check --provider minimax --env-file 
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/voice_clone.py`（各子命令支持 `-h`）。
+脚本位置：`skills/shared/scripts/voice_clone.py`（各子命令支持 `-h`）。
 
 ### 1. 登记音色（enroll，得到 voice_id）
 ```bash
 # minimax：上传样本文件
-python skills/shared/scripts/voice_clone.py enroll --provider minimax \
+easel tool voice_clone enroll --provider minimax \
   --sample me.mp3 --name my_voice
 # dashscope：用公网可访问的样本 URL
-python skills/shared/scripts/voice_clone.py enroll --provider dashscope \
+easel tool voice_clone enroll --provider dashscope \
   --sample-url https://.../me.wav --name myv
 ```
 （fish-audio 用已有 model_id 或内联参考音频，openai-compatible 用预置 voice 名，无需 enroll。）
 
 ### 2. 合成（clone）
 ```bash
-python skills/shared/scripts/voice_clone.py clone --provider minimax \
+easel tool voice_clone clone --provider minimax \
   --voice-id my_voice --text "大家好，欢迎来到我的频道" --speed 1.0 \
   -o outputs/主题名/vo.mp3
 ```

@@ -33,7 +33,7 @@ YAML 示例提供 2 个账号配置：`main`（刷屏AI / 飞哥 / `refined-blue
 
 ## 前置条件
 
-先核对本轮工作目录。独立工作空间中保持业务目录不变，按运行时指定的绝对路径调用程序目录的 Python 和脚本。示例里的 `outputs/` 和 `profiles/` 一律相对业务目录。不要切到程序目录查原稿，那里可能有同名旧文件。未使用独立工作空间时才从 Easel 项目根目录运行。
+先核对本轮工作目录。独立工作空间中保持业务目录不变，使用 `easel run` 和 `easel tool` 调用脚本。示例里的 `outputs/` 和 `profiles/` 一律相对业务目录。不要切到程序目录查原稿，那里可能有同名旧文件。未迁移实例的业务工作目录就是程序根目录。
 
 ### 先确定草稿类型
 
@@ -56,9 +56,9 @@ YAML 示例提供 2 个账号配置：`main`（刷屏AI / 飞哥 / `refined-blue
 先检查已有登录态，不要因缺少 YAML 或官方 API 凭证而停止发布：
 
 ```bash
-python3 skills/shared/scripts/weixin_mp_stats.py whoami
+easel tool weixin_mp_stats whoami
 # 仅在确认未登录或会话过期时执行，也可在 Web 账号页扫码登录
-python3 skills/shared/scripts/weixin_mp_stats.py login
+easel tool weixin_mp_stats login
 ```
 
 `loggedIn: true` 时普通文章用 `--input` / `--html`，网页贴图用 `--account web --type newspic --brief`；检查报错时先排查具体异常，不把网络或浏览器错误当成缺少 API 凭证。会话模式无需创建 `wechat-publisher.yaml`、调用 `wechat_api.py` 验证 token 或配置 IP 白名单。
@@ -68,14 +68,12 @@ python3 skills/shared/scripts/weixin_mp_stats.py login
 只有显式选择官方 API 发布时，才执行以下凭证配置与连接检查：
 
 ```bash
-cp skills/builtin/skill-wechat-publisher/wechat-publisher.yaml.example skills/builtin/skill-wechat-publisher/wechat-publisher.yaml
-# 编辑该文件，填写 app_id / app_secret / author / theme，并在公众号后台配置出口 IP 白名单
-python3 skills/builtin/skill-wechat-publisher/scripts/wechat_api.py list-accounts
+easel run skill-wechat-publisher wechat_api list-accounts
 # 验证 API 连接，仅输出状态，不输出 token
-(cd skills/builtin/skill-wechat-publisher/scripts && python3 -c "from wechat_api import get_access_token; get_access_token(); print('OK')")
+easel run skill-wechat-publisher wechat_api token >/dev/null && echo OK
 ```
 
-官方 API 配置文件固定放 skill 根目录（`config.py::_find_unified_yaml()` 只查此处），所选账号必须有 `app_id` 和 `app_secret`。API 参数细节见 [references/api_reference.md](references/api_reference.md)，错误码见 [references/errors.md](references/errors.md)。这些要求不适用于默认的后台会话发布。
+官方 API 凭据由当前画像绑定。独立工作空间的通用账号读取业务目录的 wechat-publisher.yaml，未迁移实例才使用技能根目录的配置。不要在技能目录复制或输出凭据。API 参数细节见 [references/api_reference.md](references/api_reference.md)，错误码见 [references/errors.md](references/errors.md)。这些要求不适用于默认的后台会话发布。
 
 ## 完整工作流程（7 阶段，第 7 为可选 opt-in）
 
@@ -103,21 +101,21 @@ python3 skills/builtin/skill-wechat-publisher/scripts/wechat_api.py list-account
 
 ### 阶段五：格式转换与排版
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/html_converter.py article.md --theme refined-blue -o article.html
-python3 skills/builtin/skill-wechat-publisher/scripts/html_converter.py article.md --list-themes
+easel run skill-wechat-publisher html_converter article.md --theme refined-blue -o outputs/主题名/article.html
+easel run skill-wechat-publisher html_converter article.md --list-themes
 ```
 主题一般由 `publish.py --account` 自动从 yaml 读。15 套主题的推荐表与视觉简介见 [references/themes.md](references/themes.md)，行内标色系统见 [references/inline-markup.md](references/inline-markup.md)。主题预览：`assets/theme-previews/index.html`。
 
 ### 阶段 5.5：AI 味自检 gate（publish.py 内置强制拦截）
 `publish.py` 发草稿前自动调 `ai_score.check_ai_score()`，分数 ≥ 阈值（默认 45）直接拦住。阈值：<35 🟢PASS / 35-45 🟡WARN / ≥45 🔴FAIL。手动看细节报告：
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/ai_score.py outputs/主题名/article.md --threshold 45
+easel run skill-wechat-publisher ai_score outputs/主题名/article.md --threshold 45
 ```
 命中时按脚本列出的 AI 套话/高频词逐句**重写整个句式**（不只换词），重跑到通过。可选双保险：朱雀 / GPTZero 第三方检测。
 
 ### 阶段六：发布到草稿箱（默认走后台会话，不自动群发）
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account main \
+easel run skill-wechat-publisher publish --account main \
   --input outputs/主题名/article.md \
   --cover .../cover.jpg --title "标题" --digest "120 字以内摘要" --exec
 ```
@@ -133,7 +131,7 @@ python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account main 
 把标题、card_count 和短描述写入 brief.md，图片按顺序放入同目录 images/，首张作封面。已有卡片直接复用。运行项目脚本预览，核对用户指定的账号时加 `--expect-nickname` 和公众号实际昵称。
 
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account web --type newspic --brief outputs/主题名/brief.md
+easel run skill-wechat-publisher publish --account web --type newspic --brief outputs/主题名/brief.md
 ```
 
 确认后原命令加 `--exec`。网页贴图应返回 `type=newspic`、`verified=true`、预期张数和草稿 ID。核验异常先查同一 ID，禁止重复提交。官方 API 路径另行核验。字段、通道及验收见 [references/newspic-mode.md](references/newspic-mode.md)。

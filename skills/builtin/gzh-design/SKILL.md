@@ -79,8 +79,8 @@ layer: produce
 把生成的 HTML 写入目标文件后，**必须运行校验脚本**，ERROR 清零才算完成：
 
 ```bash
-# 用脚本所在 skill 的绝对路径调用，HTML 参数也用其实际路径（两者目录通常不同）
-<SKILL_ROOT>/scripts/validate_gzh_html.py <生成的.html 的实际路径>
+# HTML 路径相对业务工作目录
+easel run gzh-design validate_gzh_html <生成的.html 的实际路径>
 ```
 
 它确定性地检查平台禁用项和 `<span leaf>` 包裹。报 ERROR 就回到第 4 步修；**半角标点 WARNING 同样要修复到 0 再交付**（这是实际使用中最高频的返工点）。判定范围：中文字符后紧跟半角 `,;!?` 才判（只查中文在前，中英混排不误伤），外加正文任何 ASCII 直引号（等宽/`white-space:pre` 代码区豁免）；纯数字与斜杠（如 `1.0/2.0`）、URL、英文专名不受影响，别为这些返工。
@@ -89,10 +89,10 @@ layer: produce
 
 **产物格式：纯 `<section>…</section>` 正文片段，从全局容器开始，不要包 `<!DOCTYPE>`/`<html>`/`<head>`/`<body>`**——公众号编辑器只接受正文片段，多余的文档外壳会被丢弃或干扰粘贴。
 
-1. **干净正文文件**：HTML 保存到当前工作目录，文件名 `{原文件名}_排版_{主题中文名}({英文标识}).html`（英文标识 = theme-index 组件库文件名去掉 `theme-` 前缀与 `.md` 后缀）。这份用于校验和手动粘贴兜底。
+1. **干净正文文件**：HTML 保存到 `outputs/<主题>/`，文件名 `{原文件名}_排版_{主题中文名}({英文标识}).html`（英文标识 = theme-index 组件库文件名去掉 `theme-` 前缀与 `.md` 后缀）。这份用于校验和手动粘贴兜底。
 2. **带「复制」按钮的预览页**（让用户一键复制，免去手动全选）：
    ```bash
-   <SKILL_ROOT>/scripts/wrap_preview.py <上面的干净正文.html>
+   easel run gzh-design wrap_preview <上面的干净正文.html>
    ```
    产出 `{...}_预览.html`——浏览器打开后右上角有「复制到公众号」按钮，点一下即把渲染后的富文本复制到剪贴板（等价 Ctrl+A/Ctrl+C），再到公众号编辑器 Ctrl/⌘+V 粘贴。按钮和脚本只在预览外壳里、**不在被复制的 section 内**，所以粘到公众号的仍是干净合规正文。
 3. 告知用户：**打开 `{...}_预览.html` → 点右上角「复制」→ 公众号编辑器粘贴**；并给出干净正文文件路径作为兜底。附校验脚本结论（已通过 / 剩余 warning）。
@@ -166,6 +166,6 @@ layer: produce
 4. **文章类型 → 组件组合配方表**（每种文章类型的核心组件组合 + 点缀组件，配方是排版气质稳定的关键）
 5. **Markdown → 组件映射规则表**
 
-添加后在 `references/theme-index.md` 登记一行（主题名 / 主色 / 适用场景 / 组件库文件 / 正文下划线 CSS），并跑 `python3 scripts/component_lint.py .` 确认组件库无反模式（0 ERROR）。
+添加后在 `references/theme-index.md` 登记一行（主题名 / 主色 / 适用场景 / 组件库文件 / 正文下划线 CSS），并跑 `easel run gzh-design component_lint` 确认组件库无反模式（0 ERROR）。
 
 > 触发与主题选择的回归用例见 `references/eval-cases.md`（维护时用于回归核对，不影响单次生成）。

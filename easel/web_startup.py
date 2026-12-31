@@ -109,10 +109,10 @@ def main() -> None:
     except Exception as error:
         print(f'[easel] 专用网关启动失败（{type(error).__name__}），请检查 /tmp/easel-gateway.log', file=sys.stderr)
         raise SystemExit(1)
-    arguments = [str(root / '.venv/bin/easel'), 'web', *sys.argv[1:]]
+    arguments = [sys.executable, '-m', 'easel', 'web', *sys.argv[1:]]
     if managed:
         raise SystemExit(supervise_web(root, environment, arguments))
-    os.execve(arguments[0], ['easel', *arguments[1:]], environment)
+    os.execve(arguments[0], arguments, environment)
 
 
 if __name__ == '__main__':

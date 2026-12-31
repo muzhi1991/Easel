@@ -24,17 +24,17 @@ layer: produce
 
 - `article.md` — 成篇图文（标题 + 正文 + 小标题/要点 + 金句 + 话题标签）
 - `assets/frame-*.jpg` — 抽取的配图
-- `outputs/主题名/assets/transcript.txt` / `outputs/主题名/assets/transcript.json` — 转录原文与时间轴（备查，均相对项目根）
+- `outputs/主题名/assets/transcript.txt` / `outputs/主题名/assets/transcript.json` — 转录原文与时间轴（备查，均相对业务工作目录）
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/asr.py`、`skills/shared/scripts/video_ops.py`。
+脚本位置：`skills/shared/scripts/asr.py`、`skills/shared/scripts/video_ops.py`。
 
 ### 1. 语音转录（带时间轴）
 ```bash
-python skills/shared/scripts/asr.py transcribe -i input.mp4 --format json \
+easel tool asr transcribe -i input.mp4 --format json \
   -o outputs/主题名/assets/transcript.json
-python skills/shared/scripts/asr.py transcribe -i input.mp4 --format txt \
+easel tool asr transcribe -i input.mp4 --format txt \
   -o outputs/主题名/assets/transcript.txt
 ```
 （首次跑 ASR 需外网代理下模型，见 auto-subtitle 前置说明。）
@@ -51,7 +51,7 @@ python skills/shared/scripts/asr.py transcribe -i input.mp4 --format txt \
 ### 3. 抽取配图
 按第 2 步标注的时间点，逐个抽帧：
 ```bash
-python skills/shared/scripts/video_ops.py frame -i input.mp4 \
+easel tool video_ops frame -i input.mp4 \
   -o outputs/主题名/assets/frame-01.jpg --time 00:02:15 --width 1080
 ```
 挑画面清晰、有信息量的时间点（避免糊帧/转场帧）。

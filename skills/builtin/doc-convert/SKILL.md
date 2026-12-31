@@ -18,17 +18,17 @@ layer: produce
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/shared/scripts/doc_convert.py`（`convert -h`）。
+脚本位置：`skills/shared/scripts/doc_convert.py`（`convert -h`）。
 
 ```bash
 # 转干净 HTML（可读排版 + CJK 字体）
-python skills/shared/scripts/doc_convert.py convert -i article.md -o outputs/主题名/a.html
+easel tool doc_convert convert -i article.md -o outputs/主题名/a.html
 
 # 转 PDF（A4 可打印，适合存档/发送）
-python skills/shared/scripts/doc_convert.py convert -i article.md -o outputs/主题名/a.pdf
+easel tool doc_convert convert -i article.md -o outputs/主题名/a.pdf
 
 # 转长图 PNG（适合发不支持 MD 的平台/朋友圈存档）
-python skills/shared/scripts/doc_convert.py convert -i article.md -o outputs/主题名/a.png --width 800
+easel tool doc_convert convert -i article.md -o outputs/主题名/a.png --width 800
 ```
 
 ## 前置

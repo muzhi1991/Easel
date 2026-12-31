@@ -16,7 +16,7 @@
 ## Word（.docx）
 
 ```bash
-<SKILL_ROOT>/scripts/extract_docx.py 文章.docx -o 文章.md
+easel run gzh-design extract_docx 文章.docx -o 文章.md
 ```
 
 脚本零依赖：标题样式（Heading/标题 1-6）→ `#`–`######`，粗体→`**`，下划线→`<u>`，列表→`- `，内嵌图片解包到输出目录 `images/` 并以相对路径引用。表格会留 `[表格：…]` 占位——转成列表、重新截图，或问用户怎么处理。跑完把生成的 md 读进来走结构确认。

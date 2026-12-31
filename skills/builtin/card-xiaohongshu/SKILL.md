@@ -57,13 +57,13 @@ layer: produce
 
 ```bash
 # 多张卡片：每张 .card 元素单独出图，得 card_1.png card_2.png ...
-python skills/shared/scripts/render_card.py \
+easel tool render_card \
   --html outputs/主题名/assets/cards.html \
   --out-dir outputs/主题名 --all ".card" --prefix card \
   --width 1080 --height 1440
 
 # ⭐ 渲染后必做：死空白/密度硬门禁，全 PASS 才交付
-python skills/builtin/card-design/scripts/card_audit.py audit -f "outputs/主题名/card_*.png"
+easel run card-design card_audit audit -f "outputs/主题名/card_*.png"
 ```
 
 - 竖版 1080×1440；HTML 里每张卡片外层用统一 class（如 `.card`）便于 `--all` 批量导出。

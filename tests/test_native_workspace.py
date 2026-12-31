@@ -25,7 +25,7 @@ def instance(tmp_path, monkeypatch):
     if sys.platform == "win32":
         pytest.skip("macOS workspace layout")
     monkeypatch.setenv("HOME", str(tmp_path))
-    root = tmp_path / "program"
+    root = tmp_path / "程序 安装"
     source = root / "agents/workspace"
     source.mkdir(parents=True)
     (root / "AGENTS.md").write_text("development-only")
@@ -103,6 +103,7 @@ def test_hermes_native_new_and_resume(instance, monkeypatch):
         assert prompt.count("<easel_reminder>") == 1
         context = ET.fromstring("<turn>" + prompt + "</turn>").findtext("easel_context")
         assert str(ws / "outputs") in context
+        assert "easel python" in context and "easel run" in context
         assert str(root / "outputs") not in context
         reminder = ET.fromstring("<turn>" + prompt + "</turn>").findtext("easel_reminder")
         assert str(root / "skills/builtin") in reminder

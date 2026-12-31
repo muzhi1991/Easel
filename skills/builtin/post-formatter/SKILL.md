@@ -48,7 +48,7 @@ layer: produce
    贴合内容目的，不用 "Repost if" 这类英文表达。
 5. **自检**：按 `references/formatting.md` 末尾的自检清单逐条过（钩子、翻译腔、
    列表、结尾）。**字数、行数用脚本取确定性结果，不靠肉眼数**：
-   - 字数：`python3 skills/shared/scripts/wordcount.py check --target 225 --tolerance 0.12`
+   - 字数：`easel tool wordcount check --target 225 --tolerance 0.12`
      （stdin 传入正文），退出码 0 = 落在 200-250 区间；非 0 时脚本会给出「还需增/删 X 字」，据此调整后重跑。
    - 行数：把正文交给 `wc -l` 数一遍，确认 ≤20 行。
    超限就改到脚本判定通过为止。

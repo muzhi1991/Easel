@@ -121,16 +121,15 @@ layer: general
 
 4. 统一入口（默认 `--root templates`）：
    ```bash
-   S=skills/builtin/template-library/scripts/templates.py
-   python3 $S save 种草对比 --category xiaohongshu --description "双产品对比" \
+   easel run template-library templates save 种草对比 --category xiaohongshu --description "双产品对比" \
            --text "标题：{{title}} A={{product_a}} vs B={{product_b}} CTA={{cta}}"
-   python3 $S list --category xiaohongshu                  # 按分类列出，按使用次数降序
-   python3 $S get 种草对比                                  # 预览内容 + 元信息
-   python3 $S use 种草对比 --var title=夏日防晒 --var product_a=安耐晒
-   python3 $S use 种草对比 --vars '{"title":"夏日防晒","cta":"点赞收藏"}'
-   python3 $S edit 种草对比 --category general --description "改描述" --text "新正文 {{x}}"
-   python3 $S delete 种草对比                                # 预览（dry-run）
-   python3 $S delete 种草对比 --apply                        # 确认后真正删除
+   easel run template-library templates list --category xiaohongshu                  # 按分类列出，按使用次数降序
+   easel run template-library templates get 种草对比                                  # 预览内容 + 元信息
+   easel run template-library templates use 种草对比 --var title=夏日防晒 --var product_a=安耐晒
+   easel run template-library templates use 种草对比 --vars '{"title":"夏日防晒","cta":"点赞收藏"}'
+   easel run template-library templates edit 种草对比 --category general --description "改描述" --text "新正文 {{x}}"
+   easel run template-library templates delete 种草对比                                # 预览（dry-run）
+   easel run template-library templates delete 种草对比 --apply                        # 确认后真正删除
    ```
 
 5. **脚本内置保证（无需 LLM 判断）**：

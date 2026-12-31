@@ -63,16 +63,16 @@ cast 里角色：`--engine clone --provider openai-compatible --voice-id FunAudi
 为**每个说话人**定一个符合其性别/年龄/气质/身份的音色，旁白/主讲单列且与所有角色不同：
 
 ```bash
-python skills/shared/scripts/multivoice.py cast init  --cast <路径>/cast.json
-python skills/shared/scripts/multivoice.py cast add   --cast <路径>/cast.json \
+easel tool multivoice cast init  --cast <路径>/cast.json
+easel tool multivoice cast add   --cast <路径>/cast.json \
     --name 林策 --role male_lead --engine edge --voice zh-CN-YunxiNeural --rate=-5% --pitch=-3Hz --note "冷峻男主"   # 负值参数用等号
-python skills/shared/scripts/multivoice.py cast add   --cast <路径>/cast.json \
+easel tool multivoice cast add   --cast <路径>/cast.json \
     --name 苏晚 --role female_lead --engine edge --voice zh-CN-XiaoxiaoNeural --note "温婉女主"
-python skills/shared/scripts/multivoice.py cast check --cast <路径>/cast.json    # 校验：音色有效/旁白独立/无撞音色
+easel tool multivoice cast check --cast <路径>/cast.json    # 校验：音色有效/旁白独立/无撞音色
 ```
 > cast.json 也可直接写（就是 JSON）。想让某角色**像真人有情绪**（治 AI 平读）→ 该角色用云 provider：
 > ```bash
-> python skills/shared/scripts/multivoice.py cast add --cast <路径>/cast.json \
+> easel tool multivoice cast add --cast <路径>/cast.json \
 >     --name 霸总 --role male_lead --engine clone --provider minimax --voice-id <你的音色id> --note "克隆/表现力音色"
 > ```
 > 需在 `.env` 配对应 provider 的 key（`voice_clone.py check --provider minimax`）；缺 key 该角色**自动回退 edge**（平）并告警。
@@ -92,7 +92,7 @@ speaker 必须与 cast 里的名字一致（不一致会回退旁白音色并告
 ### 3. 合成多声线音轨 + 字幕
 
 ```bash
-python skills/shared/scripts/multivoice.py dub \
+easel tool multivoice dub \
     --cast <路径>/cast.json --lines <路径>/lines.json -o <路径>/voice.mp3
 ```
 产出 `voice.mp3`（每角色独立声线、情绪自动调韵律）+ `voice.srt`（带角色名，时序按逐行实测时长对齐）。

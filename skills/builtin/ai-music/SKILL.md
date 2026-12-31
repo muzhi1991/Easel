@@ -8,7 +8,7 @@ layer: produce
 
 共享入口 `skills/shared/scripts/ai_music.py`：提交任务 → 查询 → 下载音频。
 
-**配置检查路径铁律**：先 `cd` 到运行时说明 给出的 Easel 项目根，使用项目 `.venv/bin/python`；不要改用 workspace 的共享脚本副本，也不要打印 `.env` 或凭证；不得以 `env` / `printenv` 没显示变量为由判断未配置。
+> 保持业务工作目录，先用 `easel python -m easel.media providers` 核对媒体实例，再运行本技能的配置检查。支持时显式传 `--env-file .env`。只看脱敏结果，禁止打印凭证或根据环境变量缺失推断未配置。
 
 ## 选择与输入
 
@@ -27,39 +27,39 @@ layer: produce
 ## 执行
 
 ```bash
-python skills/shared/scripts/ai_music.py check
+easel tool ai_music check
 
 # 默认音乐供应商；歌词文件放在项目产物目录
-python skills/shared/scripts/ai_music.py generate \
+easel tool ai_music generate \
   --prompt "Mandarin, warm piano pop, clear female vocal, gentle drums, 88 BPM" \
   --lyrics-file outputs/晚风与星光/lyrics.txt \
   -o outputs/晚风与星光/song.mp3
 
 # 约30秒纯 BGM，无唱词；实际时长可能有偏差
-python skills/shared/scripts/ai_music.py generate \
+easel tool ai_music generate \
   --prompt "Instrumental, warm piano and strings, no vocals, 100 BPM" \
   --instrumental --duration 30 -o outputs/钢琴配乐/bgm.mp3
 
 # 上传旋律转谱翻唱；歌词另存UTF-8文件
-python skills/shared/scripts/ai_music.py generate \
+easel tool ai_music generate \
   --prompt "Mandarin acoustic folk, female vocal, acoustic guitar" \
   --reference-audio outputs/翻唱/source.flac --lyrics-file outputs/翻唱/lyrics.txt \
   -o outputs/翻唱/song.mp3
 
 # 上传旋律改编为器乐，默认不指定时长以尽量保留结构
-python skills/shared/scripts/ai_music.py generate \
+easel tool ai_music generate \
   --prompt "Instrumental, solo piano, no vocals" --instrumental \
   --reference-audio outputs/器乐改编/source.mp3 -o outputs/器乐改编/song.mp3
 
 # 修改 ABC 后重新生成整首录音，不是局部保留原波形
-python skills/shared/scripts/ai_music.py generate \
+easel tool ai_music generate \
   --prompt "Mandarin, acoustic pop, guitar and piano, warm vocal" \
   --lyrics-file outputs/晚风与星光/lyrics.txt \
   --abc-file outputs/晚风与星光/edited.abc --cot full --seed 42 \
   -o outputs/晚风与星光/rearranged.flac
 
 # 超时后按相同输出位置恢复；不重复提交
-python skills/shared/scripts/ai_music.py generate --resume \
+easel tool ai_music generate --resume \
   -o outputs/晚风与星光/song.mp3
 ```
 

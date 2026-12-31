@@ -190,7 +190,7 @@ hermes --profile easel setup
 
 Easel 只以 Hermes CLI 的 `--profile easel` 启动 `acp` 和 `acp --check`，不会读取、复制或改写默认 Hermes profile 的配置与凭证；Easel 也不会把自身 `.env` 中的模型/API 凭证传给 Hermes。Hermes profile 隔离的是 Hermes 自己的配置、会话、记忆和技能，不是操作系统沙箱；工具仍以运行 Easel 的账户权限访问该账户可读写的文件，权限策略仍由 Hermes 管理。安装向导 `setup.sh` / `setup.ps1` 不负责安装 Hermes。
 
-将内置技能安全地复制到该 profile 的 Hermes home：
+独立安装按[运行部署](runtime-install.md)设置外部技能目录，保留自学技能。仅在未使用外部内置技能的旧布局中，可用下面的命令复制缺失技能。
 
 ```bash
 python -m easel.commands.hermes_skills
