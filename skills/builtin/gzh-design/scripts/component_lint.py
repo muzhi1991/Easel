@@ -64,7 +64,7 @@ def lint_file(path):
 
 
 def main():
-    root = sys.argv[1] if len(sys.argv) > 1 else "."
+    root = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     refs = sorted(glob.glob(os.path.join(root, "references", "*.md")))
     if not refs:
         print(f"未找到 {root}/references/*.md")

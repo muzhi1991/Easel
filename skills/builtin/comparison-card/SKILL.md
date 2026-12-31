@@ -99,7 +99,7 @@ layer: produce
 用共享脚本自动渲染成图：
 
 ```bash
-python skills/shared/scripts/render_card.py \
+easel tool render_card \
   --html outputs/主题名/assets/A_vs_B_对比.html \
   --out outputs/主题名/A_vs_B_对比.png \
   --full-page --width 1080 --height 1440

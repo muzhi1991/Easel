@@ -37,27 +37,27 @@ layer: attribute
 
 ```bash
 # 读回规划摘要（Agent 规划前必读）：各平台节奏/断更缺口 + 待发排期 + 临近节点 + 建议
-python skills/shared/scripts/calendar_ops.py context --days 14 --gap 5
+easel tool calendar_ops context --days 14 --gap 5
 
 # 未来 N 天的排期 + 活动（--kind 可只看 content 或 event）
-python skills/shared/scripts/calendar_ops.py upcoming --days 14 [--kind event]
+easel tool calendar_ops upcoming --days 14 [--kind event]
 
 # 一键铺某年固定节日（阳历固定日 + 阴历经 lunar.py 换算 + 母亲节/感恩节等"第N个周几"；幂等可反复跑）
-python skills/shared/scripts/calendar_ops.py seed-holidays --year 2026
+easel tool calendar_ops seed-holidays --year 2026
 
 # 记录一条平台活动/节日/特殊日期
-python skills/shared/scripts/calendar_ops.py add-event --title "双11" --date 2026-11-11 \
+easel tool calendar_ops add-event --title "双11" --date 2026-11-11 \
   --event-type 电商 [--end-date 2026-11-12] [--platform 抖音] [--note 备注]
 
 # 从 skill-event-calendar 的 JSON 批量导入活动（同名同日幂等去重；stdin 或 --file）
-python skills/shared/scripts/calendar_ops.py import-events --file events.json
+easel tool calendar_ops import-events --file events.json
 
 # 过滤查询
-python skills/shared/scripts/calendar_ops.py list [--kind content] [--platform 小红书] \
+easel tool calendar_ops list [--kind content] [--platform 小红书] \
   [--since 2026-08-01] [--until 2026-08-31]
 
 # 手动补记一条已发布（仅当发布未经 publisher 脚本、需人工补录时用）
-python skills/shared/scripts/calendar_ops.py record-publish --platform 小红书 --title "标题" \
+easel tool calendar_ops record-publish --platform 小红书 --title "标题" \
   --type 图文 [--url ...] [--tags "AI,教程"] [--note ...] [--source manual]
 ```
 

@@ -95,7 +95,7 @@ Skip the question if there's only one face (single-talker clip). For single-talk
 3. **Build speaker timeline** (min dwell 1.0s — short interjections merge into the prior speaker):
 
    ```bash
-   python3 <skill-dir>/scripts/analyze.py /tmp/clipify/L.txt /tmp/clipify/R.txt 1.0 > /tmp/clipify/segments.json
+   easel run clipify analyze /tmp/clipify/L.txt /tmp/clipify/R.txt 1.0 > /tmp/clipify/segments.json
    ```
 
 4. **Pick pan x-coordinates** for a 9:16 vertical strip from the source. With source W=1920 and target W=1080, crop strip width = 608.
@@ -105,7 +105,7 @@ Skip the question if there's only one face (single-talker clip). For single-talk
 5. **Generate the hard-cut x expression and render:**
 
    ```bash
-   EXPR=$(python3 <skill-dir>/scripts/build_pan.py /tmp/clipify/segments.json $LEFT_X $RIGHT_X)
+   EXPR=$(easel run clipify build_pan /tmp/clipify/segments.json $LEFT_X $RIGHT_X)
    ffmpeg -y -i clip.mp4 -filter_complex \
      "[0:v]crop=608:1080:x='$EXPR':y=0,scale=1080:1920:flags=lanczos[v]" \
      -map "[v]" -map 0:a -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p \
@@ -142,7 +142,7 @@ Else use the preset:
 ```bash
 # Re-run whisper on the trimmed clip for accurate timestamps relative to clip start
 whisper /tmp/clipify/clip_panned.mp4 --model tiny.en --word_timestamps True --output_format json --output_dir /tmp/clipify --language en
-python3 <skill-dir>/scripts/build_ass.py /tmp/clipify/clip_panned.json /tmp/clipify/captions.ass opus
+easel run clipify build_ass /tmp/clipify/clip_panned.json /tmp/clipify/captions.ass opus
 ```
 
 Burn captions:

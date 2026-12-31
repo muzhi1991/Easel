@@ -77,7 +77,7 @@ account: web
 #### 2. 拆卡 + 生成计划
 
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/newspic_build.py brief.md
+easel run skill-wechat-publisher newspic_build brief.md
 # → 同目录写出 card_plan.json,列出每张卡的主副文字 + 完整 Gemini prompt + 目标文件名
 ```
 
@@ -91,7 +91,7 @@ Claude 读 `card_plan.json`,按每张卡的 `prompt` 字段调项目内置 `scri
 
 ```bash
 # publish.py 会自动在发送前跑一次,这里是手动预检
-python3 skills/builtin/skill-wechat-publisher/scripts/ai_score.py brief.md --mode newspic --threshold 45
+easel run skill-wechat-publisher ai_score brief.md --mode newspic --threshold 45
 ```
 
 命中 AI 套话或高频词 → 回去改短文本,重跑直到通过。
@@ -99,7 +99,7 @@ python3 skills/builtin/skill-wechat-publisher/scripts/ai_score.py brief.md --mod
 #### 4. 预览和存稿
 
 ```bash
-python3 skills/builtin/skill-wechat-publisher/scripts/publish.py --account web --type newspic --brief outputs/主题名/brief.md
+easel run skill-wechat-publisher publish --account web --type newspic --brief outputs/主题名/brief.md
 ```
 
 检查预览中显示的 newspic、web、标题、描述、数量和顺序。当前画像已登录的公众号使用网页会话，用户指定账号时追加 `--expect-nickname "公众号实际昵称"`，不能把画像名当作公众号昵称。确认后才在同一命令加 `--exec`。

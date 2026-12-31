@@ -1,6 +1,6 @@
 # my-account 命令样例
 
-脚本（CWD=项目根，用 `python` 直接调）：
+脚本（CWD=业务工作目录，用 `easel tool` 调用）：
 - 身份：`skills/shared/scripts/{xhs_publish,douyin_publish,web_publisher}.py whoami`
 - 数据：`skills/shared/scripts/account_stats.py fetch --platform <平台>`
 
@@ -9,7 +9,7 @@
 ## 0. 环境检查
 
 ```bash
-python skills/shared/scripts/account_stats.py check
+easel tool account_stats check
 ```
 
 ## 1. 查登录身份 whoami（回答"我是谁 / 登录了吗 / 我的账号名"）
@@ -18,15 +18,15 @@ python skills/shared/scripts/account_stats.py check
 
 ```bash
 # 小红书（必须直连，走代理常被判风险）
-python skills/shared/scripts/xhs_publish.py whoami --no-proxy
+easel tool xhs_publish whoami --no-proxy
 
 # 抖音（走代理，默认取 env，勿加 --no-proxy）
-python skills/shared/scripts/douyin_publish.py whoami
+easel tool douyin_publish whoami
 
 # 知乎 / 快手 / 视频号（web_publisher，--platform 三选一）
-python skills/shared/scripts/web_publisher.py whoami --platform zhihu
-python skills/shared/scripts/web_publisher.py whoami --platform kuaishou
-python skills/shared/scripts/web_publisher.py whoami --platform weixin-channels
+easel tool web_publisher whoami --platform zhihu
+easel tool web_publisher whoami --platform kuaishou
+easel tool web_publisher whoami --platform weixin-channels
 ```
 
 - `loggedIn=false` → 告诉用户"你还没登录 X，去 Web『账号』页扫码"。
@@ -52,13 +52,13 @@ python skills/shared/scripts/web_publisher.py whoami --platform weixin-channels
 
 ```bash
 # 小红书：粉丝/获赞/关注 + 笔记列表（带 explore 链接、封面、每条数据）
-python skills/shared/scripts/account_stats.py fetch --platform xiaohongshu
+easel tool account_stats fetch --platform xiaohongshu
 
 # 抖音 / 快手 / 知乎 / 视频号
-python skills/shared/scripts/account_stats.py fetch --platform douyin
-python skills/shared/scripts/account_stats.py fetch --platform zhihu
-python skills/shared/scripts/account_stats.py fetch --platform kuaishou
-python skills/shared/scripts/account_stats.py fetch --platform weixin-channels
+easel tool account_stats fetch --platform douyin
+easel tool account_stats fetch --platform zhihu
+easel tool account_stats fetch --platform kuaishou
+easel tool account_stats fetch --platform weixin-channels
 ```
 
 **按用户问题取字段回答**：
@@ -83,7 +83,7 @@ python skills/shared/scripts/account_stats.py fetch --platform weixin-channels
 抓取字段为空/疑似平台改版：
 
 ```bash
-EASEL_STATS_DEBUG=1 python skills/shared/scripts/account_stats.py fetch --platform <平台>
+EASEL_STATS_DEBUG=1 easel tool account_stats fetch --platform <平台>
 # 正文 dump 到 outputs/_analytics/<平台>-page.txt，据此校准 account_stats.py 的 PLATFORMS 配置
 ```
 

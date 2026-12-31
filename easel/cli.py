@@ -309,13 +309,34 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    from easel.commands.runtime import check_runtime, execute
+
+    sub.add_parser("python", help="用 Easel 的解释器执行 Python 参数、脚本或标准输入")
+    tool = sub.add_parser("tool", help="执行共享工具")
+    tool.add_argument("script")
+    run = sub.add_parser("run", help="执行内置技能脚本")
+    run.add_argument("skill")
+    run.add_argument("script")
+    # Python and the scripts own their options, including --help and --.
+    tokens = sys.argv[1:] if argv is None else argv
+    if tokens and tokens[0] in ("python", "tool", "run"):
+        count = {"python": 0, "tool": 1, "run": 2}[tokens[0]]
+        parser.parse_args(tokens[:1 + count])
+        return execute(PROJECT_ROOT, tokens[0], tokens[1:])
+
+    from easel.commands.skill_updates import manage
+    skills = sub.add_parser("skills", help="检查部署后学习到的技能，diff 可重定向导出")
+    skills.add_argument("action", choices=["status", "diff", "protected"])
+    skills.set_defaults(func=lambda args: manage(PROJECT_ROOT, args))
+
     # chat
     p_chat = sub.add_parser("chat", help="交互对话（新会话）")
     p_chat.set_defaults(func=cmd_chat)
 
     # doctor
     p_doctor = sub.add_parser("doctor", help="检查环境")
-    p_doctor.set_defaults(func=cmd_doctor)
+    p_doctor.add_argument("--runtime", action="store_true", help="只检查本机程序、路径和依赖，不联网")
+    p_doctor.set_defaults(func=lambda args: check_runtime(PROJECT_ROOT) if args.runtime else cmd_doctor(args))
 
     # gateway
     p_gw = sub.add_parser("gateway", help="管理 OpenClaw gateway")

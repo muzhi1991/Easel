@@ -33,20 +33,20 @@ layer: publish
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-bilibili-upload/scripts/bili_upload.py`（各子命令 `-h`）。
+脚本位置：`scripts/bili_upload.py`（各子命令 `-h`）。
 
 ```bash
 # 0) 检查环境
-python <skill>/scripts/bili_upload.py check
+easel run skill-bilibili-upload bili_upload check
 # 1) 首次登录，使用本轮绑定的账号目录
-python <skill>/scripts/bili_upload.py login
+easel run skill-bilibili-upload bili_upload login
 # 2) 看分区
-python <skill>/scripts/bili_upload.py tid
+easel run skill-bilibili-upload bili_upload tid
 # 3) 预览投稿命令（dry-run）
-python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
+easel run skill-bilibili-upload bili_upload upload --video out.mp4 --title "标题" \
   --partition 知识 --tag "AI,教程,效率" --desc "简介" --cover cover.jpg
 # 4) 真正投稿
-python <skill>/scripts/bili_upload.py upload --video out.mp4 --title "标题" \
+easel run skill-bilibili-upload bili_upload upload --video out.mp4 --title "标题" \
   --partition 知识 --tag "AI,教程" --cover cover.jpg --exec
 ```
 

@@ -41,7 +41,7 @@ layer: produce
 生成 HTML 后，用共享渲染脚本自动出图（playwright + chromium，已配置走代理加载 CDN/字体）：
 
 ```bash
-python skills/shared/scripts/render_card.py \
+easel tool render_card \
   --html outputs/主题名/assets/card.html \
   --out outputs/主题名/card.png \
   --full-page --width 1600 --height 900

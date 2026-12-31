@@ -27,7 +27,7 @@ layer: publish
 | zhihu | skill-zhihu-publisher ✅ |
 | toutiao（今日头条）| skill-toutiao-publisher ✅ |
 
-`python <skill>/scripts/publish_dispatch.py platforms` 看全部平台及约束。
+`easel run skill-cross-platform-publish publish_dispatch platforms` 看全部平台及约束。
 
 ## 输入
 
@@ -41,11 +41,11 @@ layer: publish
 
 ## 执行流程
 
-脚本路径：`skills/builtin/skill-cross-platform-publish/scripts/publish_dispatch.py`。
+脚本路径：`scripts/publish_dispatch.py`。
 
 ```bash
 # 1) 生成派发计划（校验各平台越限 + 路由到 publisher）
-python skills/builtin/skill-cross-platform-publish/scripts/publish_dispatch.py plan --manifest content.json
+easel run skill-cross-platform-publish publish_dispatch plan --manifest content.json
 ```
 2. **按计划为每个平台适配内容**（你来做）：
    - 依 `constraints_note` 与 `warnings` 精简标题/正文、删减标签、调整话题格式。
@@ -53,13 +53,13 @@ python skills/builtin/skill-cross-platform-publish/scripts/publish_dispatch.py p
    - 语气/话题按平台生态本地化（小红书亲和+emoji、B站梗、知乎专业、抖音短平快）。
 3. **发布前人设检查**（有 Profile 时，见 AGENTS.md「发布前人设一致性检查」）：
    对适配后的各平台内容跑 skill-persona-check，评分喂
-   `python skills/shared/scripts/persona_gate.py check --score 85`——
+   `easel tool persona_gate check --score 85`——
    低于 80 分时告知分数、偏离点和修改建议，但不阻断发布；用户已明确要发布就继续执行。
 4. **逐平台发布**：调用 `dispatch[i].publisher` 对应的发布 SKILL 执行。
 5. 发布后：**skill-publish-notify** 推送结果；**skill-short-link** 生成带 UTM 追踪短链；
    并把本次发布登记进 manifest 供归因层消费：
    ```
-   python skills/shared/scripts/manifest.py record --topic 露营攻略 \
+   easel tool manifest record --topic 露营攻略 \
      --layer publish --skill skill-cross-platform-publish --profile 户外达人 \
      --upstream outputs/露营攻略/article.md --summary "已发 小红书/抖音/B站"
    ```

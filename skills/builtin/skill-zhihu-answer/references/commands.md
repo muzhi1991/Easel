@@ -1,19 +1,19 @@
 # skill-zhihu-answer 命令速查
 
-脚本 CWD = **项目根**（用 `cd <项目根> &&` 前缀；见 AGENTS.md「跑脚本铁律」）。
+从业务工作目录执行下列命令。
 
 ## 0. 环境 & 登录检查
 
 ```bash
-python skills/shared/scripts/zhihu_answer.py --selftest              # 脚本自测（不启浏览器）
-python skills/shared/scripts/account_stats.py check                  # playwright 环境
-python skills/shared/scripts/web_publisher.py whoami --platform zhihu # 知乎登录态
+easel tool zhihu_answer --selftest              # 脚本自测（不启浏览器）
+easel tool account_stats check                  # playwright 环境
+easel tool web_publisher whoami --platform zhihu # 知乎登录态
 ```
 
 ## 1. Dry-run 预检（不发布）
 
 ```bash
-python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question "https://www.zhihu.com/question/XXXXX" \
     --content-file "outputs/<主题>/answer.md"
 ```
@@ -28,7 +28,7 @@ python skills/shared/scripts/zhihu_answer.py \
 ## 2. 正式发布
 
 ```bash
-python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question "https://www.zhihu.com/question/XXXXX" \
     --content-file "outputs/<主题>/answer.md" \
     --exec
@@ -37,7 +37,7 @@ python skills/shared/scripts/zhihu_answer.py \
 ## 3. 有头模式（调试/首次校验）
 
 ```bash
-python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question "https://www.zhihu.com/question/XXXXX" \
     --content-file "outputs/<主题>/answer.md" \
     --exec --headed
@@ -68,10 +68,10 @@ def check(url):
 ## 5. 发布后留痕
 
 ```bash
-python skills/shared/scripts/persona_gate.py record \
+easel tool persona_gate record \
     --topic <主题> --profile <画像> --score <评分> --verdict pass
 
-python skills/builtin/skill-publish-log/scripts/log.py record \
+easel run skill-publish-log log record \
     --platform 知乎 --title <问题标题> --profile <画像> \
     --persona-score <评分> --persona-verdict pass --skill-source zhihu-answer
 ```

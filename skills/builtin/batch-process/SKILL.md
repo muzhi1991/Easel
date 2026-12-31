@@ -26,26 +26,26 @@ layer: general
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/shared/scripts/batch_process.py`（`run -h` / `list -h`）。
+脚本位置：`skills/shared/scripts/batch_process.py`（`run -h` / `list -h`）。
 
 ```bash
 # 先预览会处理哪些文件
-python skills/shared/scripts/batch_process.py list --dir imgs --type image
+easel tool batch_process list --dir imgs --type image
 
 # 批量压缩图片到 500KB
-python skills/shared/scripts/batch_process.py run --dir imgs --type image --op compress \
+easel tool batch_process run --dir imgs --type image --op compress \
   --out-dir out -- --max-kb 500
 
 # 批量加水印
-python skills/shared/scripts/batch_process.py run --dir imgs --type image --op watermark \
+easel tool batch_process run --dir imgs --type image --op watermark \
   -- --text "@我的账号" --position bottom-right
 
 # 批量视频转竖版 9:16
-python skills/shared/scripts/batch_process.py run --dir clips --type video --op aspect \
+easel tool batch_process run --dir clips --type video --op aspect \
   --out-dir out -- --ratio 9:16 --mode pad
 
 # 批量音频转 mp3（改扩展名用 --ext）
-python skills/shared/scripts/batch_process.py run --dir raw --type audio --op convert \
+easel tool batch_process run --dir raw --type audio --op convert \
   --out-dir out --ext .mp3 -- --bitrate 192k
 ```
 

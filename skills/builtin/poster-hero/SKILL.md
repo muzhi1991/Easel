@@ -56,7 +56,7 @@ layer: produce
 生成完整的 HTML 文件，写入 `outputs/` 目录，再用共享脚本自动渲染成图（勿手动截图）：
 
 ```bash
-python skills/shared/scripts/render_card.py \
+easel tool render_card \
   --html outputs/主题名/assets/poster.html \
   --out outputs/主题名/poster.png \
   --full-page --width 1080 --height 1920

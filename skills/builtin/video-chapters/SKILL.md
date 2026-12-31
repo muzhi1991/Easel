@@ -27,11 +27,11 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/asr.py`。
+脚本位置：`skills/shared/scripts/asr.py`。
 
 ### 1. 带时间轴转录
 ```bash
-python skills/shared/scripts/asr.py transcribe -i <视频> --format json \
+easel tool asr transcribe -i <视频> --format json \
   -o outputs/主题名/transcript.json
 ```
 （首次跑 ASR 需外网代理下模型，见 auto-subtitle 前置说明。）

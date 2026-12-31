@@ -26,9 +26,10 @@ def test_launcher_recovers_gateway_that_exits_after_startup(tmp_path):
     (tmp_path / '.venv/bin').mkdir(parents=True)
     (tmp_path / 'scripts/gateway.sh').write_text(
         'echo start >> starts\ntouch healthy\n', encoding='utf-8')
-    web = tmp_path / '.venv/bin/easel'
+    web = tmp_path / '.venv/bin/python'
     web.write_text(f'#!{sys.executable}\n' + textwrap.dedent('''\
         import pathlib, time, sys
+        assert sys.argv[1:] == ['-m', 'easel', 'web']
         root = pathlib.Path.cwd()
         # The startup probe saw the old gateway, which now finishes shutting down.
         (root / 'healthy').unlink()
@@ -54,6 +55,7 @@ def test_launcher_recovers_gateway_that_exits_after_startup(tmp_path):
         with patch.object(launcher, 'read_settings', return_value={}), \\
              patch.object(launcher, 'settings', return_value={'runtime': 'openclaw'}), \\
              patch.object(launcher.urllib.request, 'urlopen', side_effect=health):
+            launcher.sys.executable = str(Path('.venv/bin/python').absolute())
             launcher.GATEWAY_CHECK_INTERVAL = .02
             launcher.main()
         ''')

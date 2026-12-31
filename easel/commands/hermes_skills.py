@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import yaml
 from pathlib import Path
 
 from easel.harnesses.base import HarnessError
@@ -87,6 +89,18 @@ def sync_skills(*, source: Path = SKILLS_DIR, root: Path | None = None) -> tuple
         raise RuntimeError("Hermes profile 'easel' is missing; create it before syncing skills.")
     if not source.is_dir():
         raise RuntimeError("Easel built-in skills directory is missing.")
+    # A local seed takes precedence over external_dirs and silently shadows updates.
+    config = home / "config.yaml"
+    if config.exists():
+        try:
+            options = yaml.safe_load(config.read_text(encoding="utf-8")) or {}
+            external = (options.get("skills") or {}).get("external_dirs") or []
+            for entry in external:
+                folder = home / Path(os.path.expandvars(entry)).expanduser()
+                if folder.resolve() == source.resolve() or folder.parts[-2:] == ("skills", "builtin"):
+                    raise RuntimeError("已配置外部内置技能，请勿复制同名副本")
+        except (AttributeError, OSError, TypeError, yaml.YAMLError) as exc:
+            raise RuntimeError("无法确认外部技能配置，已停止复制") from exc
     destination = home / "skills"
     if destination.is_symlink():
         raise RuntimeError("Hermes easel skills path contains a symlink; refusing to sync skills.")

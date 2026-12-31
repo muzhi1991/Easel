@@ -68,7 +68,7 @@ mp.toutiao.com/profile_v4/graphic/publish   图文发布页
 
 1. **先用离线 dry-run 校验输入**。若要定位编辑器问题，使用显式 `--draft --headed`；该操作会创建远程草稿，须遵循现有确认与出站检查边界。`steps` 字段记录标题、正文、插图和话题的执行结果，插图失败会返回 `error`。
    ```bash
-   python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py \
+   easel run skill-toutiao-publisher toutiao_publish \
      --input outputs/主题名/article.md --title "标题" --draft --headed \
      --images outputs/主题名/图1.png
    ```
@@ -77,7 +77,7 @@ mp.toutiao.com/profile_v4/graphic/publish   图文发布页
 3. **加进候选列表的末尾**，保留旧选择器——头条灰度发布期间不同账号页面版本可能不同。
 4. **改完跑自检 + dry-run**：
    ```bash
-   python skills/builtin/skill-toutiao-publisher/scripts/toutiao_publish.py --selftest
+   easel run skill-toutiao-publisher toutiao_publish --selftest
    ```
    再在仓库根跑一遍契约校验：`python scripts/validate_skill_commands.py`（在仓库根执行，不在本 skill 目录下）。
 

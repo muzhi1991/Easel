@@ -51,7 +51,7 @@ layer: general
 3. **整体确认**：把四段正文（含已采纳的 AI 补充项）和"AI 补充与提炼"说明完整复述给用户，等待确认或修正；有修正则按修正版再次确认。
 4. **落盘**（正文为用户确认稿，脚本只做确定性存档）：
    ```bash
-   python skills/builtin/skill-record-card/scripts/card.py new --topic <主题> \
+   easel run skill-record-card card new --topic <主题> \
      --title "<标题>" --did "<做的事>" --point "<核心要点>" \
      --mechanism "<机理>" --method "<具体方法>" \
      --scope-use "<适用>" --scope-nouse "<不适用>" --quote "<用户原句>" \
@@ -60,13 +60,13 @@ layer: general
    字段较长时可先写 JSON 再用 `--data <文件>` 传入，命令行参数覆盖 JSON 同名字段。
 5. **登记编排**（仅与策划、制作等层组合时执行；单层记录不建 manifest）：
    ```bash
-   python skills/shared/scripts/manifest.py record --topic <主题> --layer general \
+   easel tool manifest record --topic <主题> --layer general \
      --skill record-card --outputs assets/cards/card-NNN.md --summary "<用户确认的核心要点一句话>"
    ```
 6. **闭环提示**：告知用户两个下一步——分享（拿卡片当"看不见的稿子"，讲的时候不用背，进入策划/制作层做口播视频或图文）；改进（实践或发布后收集反馈，回来升级卡片）。
 7. **升级（改进环）**：用户带着新理解回来时，先问"这次改了什么、为什么改"，对改动段落重新访谈、补充、确认，然后：
    ```bash
-   python skills/builtin/skill-record-card/scripts/card.py revise --topic <主题> \
+   easel run skill-record-card card revise --topic <主题> \
      --card 001 --change "<本次改了什么>" --mechanism "<新机理>" --ai-note "<补充说明>"
    ```
    旧版本完整保留在同一文件中，演进可见。用 `card.py list --topic <主题>` / `card.py show --topic <主题> --card 001` 查看。

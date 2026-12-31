@@ -2,7 +2,7 @@
 
 > Easel 文案类 SKILL 的**唯一钩子/标题公式源**（social-content / copywriting / xhs-note-creator / post-formatter 共用），
 > 避免各处维护副本漂移。定义公式与原则，用 `{}` 占位，不写死具体产品/行业案例。
-> 引用方式（CWD=项目根）：`skills/shared/references/hook-title-formulas.md`。
+> 引用方式（CWD=业务工作目录）：`skills/shared/references/hook-title-formulas.md`。
 
 首行 / 首图 / 前 3 秒决定 90% 的表现。**每次只用一个公式**，保持首行清晰有力。
 

@@ -33,19 +33,19 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/reframe.py`（`reframe -h` 看参数）。
+脚本位置：`skills/shared/scripts/reframe.py`（`reframe -h` 看参数）。
 
 ```bash
 # 横版转竖版，模糊背景填充（最稳，画面不丢）
-python skills/shared/scripts/reframe.py reframe -i <视频> \
+easel tool reframe reframe -i <视频> \
   -o outputs/主题名/<名>-9x16.mp4 --ratio 9:16 --mode blur
 
 # 焦点裁切，主体偏右时把焦点拉到 0.65
-python skills/shared/scripts/reframe.py reframe -i <视频> \
+easel tool reframe reframe -i <视频> \
   -o outputs/主题名/<名>-9x16.mp4 --ratio 9:16 --mode crop --focus-x 0.65
 
 # 人脸感知裁切（口播/人物视频）
-python skills/shared/scripts/reframe.py reframe -i <视频> \
+easel tool reframe reframe -i <视频> \
   -o outputs/主题名/<名>-9x16.mp4 --ratio 9:16 --mode smart
 ```
 `--size WxH` 可强制最终分辨率（默认按比例与源分辨率推算，如 1280x720 → 720x1280）。

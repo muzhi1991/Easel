@@ -24,11 +24,10 @@ layer: publish
 ## 执行
 
 ```bash
-ROOT=<项目根>; WP=$ROOT/skills/shared/scripts/web_publisher.py
-python $WP check
-python $WP login   --platform zhihu
-python $WP plan    --platform zhihu --title "标题" --desc "正文..."
-python $WP publish --platform zhihu --title "标题" --desc "正文..." --exec --headed
+easel tool web_publisher check
+easel tool web_publisher login   --platform zhihu
+easel tool web_publisher plan    --platform zhihu --title "标题" --desc "正文..."
+easel tool web_publisher publish --platform zhihu --title "标题" --desc "正文..." --exec --headed
 ```
 
 ## Profile 感知

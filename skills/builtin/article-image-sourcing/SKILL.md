@@ -28,15 +28,15 @@ layer: produce
 **百度图片**。用项目虚拟环境的 Python 和程序目录中的脚本，把以下示例的年份、题材和项目名换成本次实际值，怀旧或静物去掉 `--recent`。返回 JSON 含本地候选、来源页、标题和实际尺寸。先看图，别把 `date_hint` 当拍摄时间。`kind=preview` 只作线索，到来源页查看一次，找不到清晰图就换候选。
 
 ```bash
-python3 skills/builtin/article-image-sourcing/scripts/baidu_images.py "市民 超市年货专区 选购礼盒 2026" --project outputs/春节消费观察 --limit 4 --recent
+easel run article-image-sourcing baidu_images "市民 超市年货专区 选购礼盒 2026" --project outputs/春节消费观察 --limit 4 --recent
 ```
 
 **小红书和公众号**。只通过下方只读脚本使用本机指定的搜图浏览器配置，不切换账号或更改默认浏览器。小红书下载用结果中的完整链接。公众号先搜文章，能打开正文再核图，可用 web-article-extract 辅助提取。配置缺失、未连接、要求验证或无结果时换百度图片或限定官网、site:xiaohongshu.com、site:mp.weixin.qq.com 公开搜索。
 
 ```bash
-python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py xiaohongshu "超市 置办年货"
-python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py download "完整笔记链接" --project outputs/春节消费观察
-python3 skills/builtin/article-image-sourcing/scripts/opencli_images.py weixin "2026 春节 超市 采购年货"
+easel run article-image-sourcing opencli_images xiaohongshu "超市 置办年货"
+easel run article-image-sourcing opencli_images download "完整笔记链接" --project outputs/春节消费观察
+easel run article-image-sourcing opencli_images weixin "2026 春节 超市 采购年货"
 ```
 
 ## 看图再选

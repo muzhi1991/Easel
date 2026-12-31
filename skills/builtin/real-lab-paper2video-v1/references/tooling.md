@@ -1,11 +1,11 @@
 # 工程工具
 
-以下 `<skill>` 使用本技能实际目录，`<project>` 使用 `outputs/<论文简称>/assets/paper-video` 的实际路径。从 Easel 项目根执行，Python 使用 `.venv/bin/python`。工作工程与中间文件留在 assets，最终视频、字幕、讲稿和封面交付到 `outputs/<论文简称>/`。
+以下 `<skill>` 使用本技能实际目录，`<project>` 使用 `outputs/<论文简称>/assets/paper-video` 的实际路径。从业务工作目录执行，Python 使用 `easel python`。工作工程与中间文件留在 assets，最终视频、字幕、讲稿和封面交付到 `outputs/<论文简称>/`。
 
 ## 初始化与依赖
 
 ```bash
-python <skill>/scripts/easel_video.py init <project>
+easel run real-lab-paper2video-v1 easel_video init <project>
 ```
 
 选择一个新目录。初始化器复制8秒演示工程、渲染/验证脚本、内置资产模块及对应的许可与版权声明。分发可编辑工程时保留根目录的 `LICENSE`、`NOTICE` 和 `vendor/paper2assets/LICENSE`、`UPSTREAM.json`。依据选定的开场形式与镜头表编辑页面DOM、文案、图资产与动画，将同一总时长写入 `project.json` 和 `timeline.js`，然后设置 `demo:false`。
@@ -21,9 +21,9 @@ python <skill>/scripts/easel_video.py init <project>
 页面提供 `window.render(t)`，在字体和图片decode完成后设置 `window.ready=true`。将位置、透明度、路径和强调状态直接写成时间t的函数；随机效果使用固定种子。任意跳时后重渲同一帧应得到一致画面。
 
 ```bash
-python <skill>/scripts/easel_video.py render <project> <project>/qa/opening-v1.png --still-frame 90
-python <skill>/scripts/easel_video.py render <project> <project>/renders/preview-v1.mp4 --start-frame 0 --end-frame 180 --scale 0.6666666667
-python <skill>/scripts/easel_video.py render <project> <project>/renders/visual-v1.mp4
+easel run real-lab-paper2video-v1 easel_video render <project> <project>/qa/opening-v1.png --still-frame 90
+easel run real-lab-paper2video-v1 easel_video render <project> <project>/renders/preview-v1.mp4 --start-frame 0 --end-frame 180 --scale 0.6666666667
+easel run real-lab-paper2video-v1 easel_video render <project> <project>/renders/visual-v1.mp4
 ```
 
 演示工程试跑加 `--allow-demo`。修订使用新输出文件名；原位重建可加 `--overwrite`。渲染器先写临时文件，成功后替换目标。
@@ -54,7 +54,7 @@ ffmpeg -i <visual.mp4> -i <mix.wav> -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:
 ## 验证
 
 ```bash
-python <skill>/scripts/easel_video.py verify <final-v1.mp4> --duration <actual-duration> --fps 30 --width 1920 --height 1080 --report <project>/qa/final-v1.json --references <project>/qa/references.json
+easel run real-lab-paper2video-v1 easel_video verify <final-v1.mp4> --duration <actual-duration> --fps 30 --width 1920 --height 1080 --report <project>/qa/final-v1.json --references <project>/qa/references.json
 ```
 
 references.json示例：`[{"frame":90,"path":"opening-v1.png"}]`。frame为被检查视频内的帧号，path相对该JSON；参考图在相同分辨率、相同帧时间生成。

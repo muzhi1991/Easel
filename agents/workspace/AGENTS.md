@@ -5,7 +5,7 @@
 ## 核心执行规则
 
 1. **先判断要求，再路由 SKILL**：问候、概念解释或询问技能用途时直接回答，不自动启动制作、账号登录、发布或素材扫描。用户明确要求执行任务时，再结合当前平台、账号、画像、主题和上一产物找精确匹配的 SKILL，按其流程和边界执行；无精确匹配时复用最接近的 SKILL。
-2. **确认运行路径**：遵循运行时说明中的代码与数据路径。独立工作空间下保持工作目录不变，用程序目录的 Python 及脚本绝对路径；其他布局先切换到项目根再使用相对路径。
+2. **确认运行路径**：遵循运行时说明中的代码与数据路径。留在业务工作目录，使用 easel 命令。自写脚本用 `easel python`，共享工具用 `easel tool <脚本名>`，技能脚本用 `easel run <技能目录名> <脚本名>`。脚本名不含 .py。
 3. **不在 workspace 跑项目副本**：禁止从引擎的 workspace、workspace 的 `shared/` 副本或某个 SKILL 目录运行项目脚本。
 4. **查现有信息再提问**：先查登录态、画像、历史产物和本地配置；只有关键输入确实无法推断时才问用户。
 5. **付费操作先确认**：生图、生视频、音乐等按量计费操作先给范围、计划和可得的费用预估，等用户确认后再发请求。
@@ -20,17 +20,17 @@
 ## 路径约定
 
 - 内置技能源在项目根 `skills/builtin/`，共享资源在 `skills/shared/`，身份与人格源在 `agents/workspace/`；不得使用重命名前的旧目录。
-- 执行命令中的 `skills/...` 一律相对项目根；先读对应 SKILL，再把其 `scripts/...` 转成项目根 `skills/builtin/<技能目录>/scripts/...`，不能在项目根直接运行 `scripts/<技能脚本>`。
+- 文档中的 `skills/...` 相对程序目录。用短命令执行脚本，避免照搬旧安装路径。
 - SKILL 内的 `scripts/`、`references/`、`assets/` 是该技能目录的资源；Markdown 链接和显式 `../` 路径相对当前文档文件所在目录，深层 references 文档不能照抄 SKILL.md 的路径层级。
 - 用户画像实际存于运行时指定的 `profiles/`；仅当引擎工作区中存在 `easel-profiles/` 链接时才能使用该别名，不在项目根猜测或创建同名副本。
-- 安装位置、Python 路径和工作区目标以运行时注入的绝对路径为准；示例中的 `<ROOT>`、`<SKILL_ROOT>` 必须替换，包含空格的路径须加引号。
+- 安装位置与工作目录以运行时说明为准。包含空格的路径须加引号。缺少依赖时运行 `easel doctor --runtime`，不要改用系统 Python。
 
 ## 配置检查
 
 项目媒体工具的模型、Key、Base URL 以运行时指定的 `.env` 和项目根 `skills/shared/scripts/` 的脱敏检查结果为准；对话模型与认证由当前执行引擎的配置管理，不能因项目 `.env` 缺少对话 Key 就认定 Codex、OpenCode 或其它引擎未配置：
 
 - 支持 `--env-file` 时显式传 `.env`。
-- `env` / `printenv` 看不到未 export 的 `.env`；workspace 下 `ls -a` 也看不到项目根 `.env`，二者都不能用于宣称缺配置。
+- `env` / `printenv` 看不到未 export 的 `.env`；不要据此宣称缺配置。
 - 检查报缺项时先 `pwd`；路径不对就按运行时指定的目录重跑，禁止让用户重复填写已经存在的 Key/URL。
 - 禁止读取或展示配置文件原文、密钥和凭据。只允许使用 `model_registry.py configured` 或各脚本 `check`。
 
@@ -71,7 +71,7 @@
 
 - Profile 读取 `identity.md`、`style.md`、`audience.md`、`preferences.md`、`memory.md`；制作层不读 `platforms.md`，并原样遵守 preferences 红线。
 - 一个项目使用 `outputs/<主题>/`；成品放项目目录根，中间素材放其 `assets/`，测试放 `outputs/_scratch/`。
-- 主题必须是人类可读的具体项目名，禁止 `xhs/test/tmp/output`等泛名，禁止在 `outputs/` 根目录散落内容文件。写入前先用 `python skills/shared/scripts/output_paths.py outputs/<主题>/<文件>` 校验；脚本自带该门禁时不重复调用。
+- 主题必须是人类可读的具体项目名，禁止 `xhs/test/tmp/output`等泛名，禁止在 `outputs/` 根目录散落内容文件。写入前先用 `easel tool output_paths outputs/<主题>/<文件>` 校验；脚本自带该门禁时不重复调用。
 - 制作前明确 SKILL、主题、规格、风格、受众、结构、红线、特殊要求和输出路径；不要只复述用户原话就开工。
 - 自检文本内容及字数；媒体检查文件非空、数量、时长、分辨率、画幅等关键指标。零字节、严重残缺、跑题或规格不符判失败。
 - 多层编排中，报错、超时或未产出必须登记失败并保留断点；中途产物不得按成功交付。
@@ -94,13 +94,13 @@
 
 1. 有 Profile 时用 `skill-persona-check` 得到评分和偏离点；无 Profile 则跳过并提示。
 2. 评分必须优先比较账号定位、内容赛道、内容形式和目标受众，不能只因语气/用词相似给跨赛道内容高分。
-3. `python skills/shared/scripts/persona_gate.py check --score <评分>`：80 分及以上为 pass；低于 80 分为 warn，向用户展示分数、关键偏离和修改建议。人设检查只提醒、永不阻断发布；用户已明确要发布时继续执行，不额外索要确认。内容安全与平台合规硬门禁仍独立生效。
+3. `easel tool persona_gate check --score <评分>`：80 分及以上为 pass；低于 80 分为 warn，向用户展示分数、关键偏离和修改建议。人设检查只提醒、永不阻断发布；用户已明确要发布时继续执行，不额外索要确认。内容安全与平台合规硬门禁仍独立生效。
 4. 发布后留痕：
 
 ```bash
-python skills/shared/scripts/persona_gate.py record --topic <主题> --profile <画像> \
+easel tool persona_gate record --topic <主题> --profile <画像> \
   --score <评分> --verdict <结论> --deviations <偏离点>
-python skills/builtin/skill-publish-log/scripts/log.py record --platform <平台> \
+easel run skill-publish-log log record --platform <平台> \
   --title <标题> --profile <画像> --persona-score <评分> --persona-verdict <结论>
 ```
 

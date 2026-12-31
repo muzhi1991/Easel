@@ -49,14 +49,14 @@ layer: produce
 
 ## 生图脚本调用（scripts/generate_image.py）
 
-脚本是统一生图入口的薄封装，保留电商参数，不再自行选择模型、发送 HTTP、轮询或下载。执行前先切到运行时说明中的 Easel 项目根；读取 [ai-image-gen](../ai-image-gen/SKILL.md) 的配置与模型选择规则，查询 `.venv/bin/python -m easel.media providers`。不在技能目录放另一份 .env。
+脚本是统一生图入口的薄封装，保留电商参数，不再自行选择模型、发送 HTTP、轮询或下载。读取 [ai-image-gen](../ai-image-gen/SKILL.md) 的配置与模型选择规则，查询 `easel python -m easel.media providers`。不在技能目录放另一份 .env。
 
 参考产品创作新图时传 `--image` 和 `--reference-only`，使用默认生图实例。修改现有图只传 `--image`，按默认改图实例执行；用户指定模型时通过 `--provider` 选择。模型对比和重跑遵循 ai-image-gen 的选择规则。执行工具返回进程 ID 时轮询原进程，在本轮拿到文件后再交付。
 
 ```bash
-python3 skills/builtin/ecom-details-image/scripts/generate_image.py --prompt "陶瓷杯商品主图，米白背景" --size 1:1 --output-dir outputs/陶瓷杯商品图
-python3 skills/builtin/ecom-details-image/scripts/generate_image.py --prompt-file prompt.txt --output-dir outputs/陶瓷杯商品图
-python3 skills/builtin/ecom-details-image/scripts/generate_image.py --env-file .env --image product.jpg --prompt-file prompt.txt --output-dir outputs/陶瓷杯商品图
+easel run ecom-details-image generate_image --prompt "陶瓷杯商品主图，米白背景" --size 1:1 --output-dir outputs/陶瓷杯商品图
+easel run ecom-details-image generate_image --prompt-file prompt.txt --output-dir outputs/陶瓷杯商品图
+easel run ecom-details-image generate_image --env-file .env --image product.jpg --prompt-file prompt.txt --output-dir outputs/陶瓷杯商品图
 ```
 
 - 保留 `--prompt` / `--prompt-file`、`--output-dir`、`--image`、`--size`、`--n` 等旧参数；新增 `--provider`、`--mask`。输出默认 `outputs/电商商品图/`，实际任务应指定具体商品项目；每次调用生成唯一文件名，重跑保留旧图。

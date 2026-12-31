@@ -17,7 +17,7 @@ layer: publish
 
 ## 运行方式（Playwright，headless 可用）
 
-统一走确定性脚本 **`../../shared/scripts/xhs_comment.py`**（CWD=项目根）。与
+统一走确定性脚本 **`../../shared/scripts/xhs_comment.py`**（CWD=业务工作目录）。与
 `xhs_publish.py` **共用同一持久化登录态**（`~/.easel-browser-profiles/XiaohongshuProfile`），
 登录一次两处通用——登录用 `xhs_publish.py login`（本 SKILL 不重复实现登录）。
 
@@ -76,7 +76,7 @@ check（环境就绪？）
 ## 发布前人设检查（有 Profile 时）
 
 回复是以账号身份对外发言，同样走 AGENTS.md「发布前人设一致性检查」：用 **skill-persona-check** 比对
-待发回复 × 画像，评分喂 `python skills/shared/scripts/persona_gate.py check --score 85`——
+待发回复 × 画像，评分喂 `easel tool persona_gate check --score 85`——
 低于 80 分时警告并给修改建议，但不阻断回复；用户已明确要发布就继续执行。批量回复可对整批语气统一评一次。
 
 ## 必做约束

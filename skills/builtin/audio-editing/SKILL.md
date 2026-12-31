@@ -25,12 +25,12 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/audio_ops.py`。每个子命令都支持 `-h`。
+脚本位置：`skills/shared/scripts/audio_ops.py`。每个子命令都支持 `-h`。
 
 ### 0. 环境检查 + 探测
 
 ```bash
-python skills/shared/scripts/audio_ops.py info input.mp3
+easel tool audio_ops info input.mp3
 ```
 
 脚本自身会检查 ffmpeg/ffprobe，缺失时给安装提示。先 `info` 展示文件时长/码率/声道再动手。
@@ -39,16 +39,16 @@ python skills/shared/scripts/audio_ops.py info input.mp3
 
 ```bash
 # 起止时间
-python skills/shared/scripts/audio_ops.py trim in.mp3 -o outputs/主题名/clip.mp3 --start 00:00:05 --end 00:00:20
+easel tool audio_ops trim in.mp3 -o outputs/主题名/clip.mp3 --start 00:00:05 --end 00:00:20
 # 起点 + 时长
-python skills/shared/scripts/audio_ops.py trim in.mp3 -o clip.mp3 --start 5 --duration 15
+easel tool audio_ops trim in.mp3 -o clip.mp3 --start 5 --duration 15
 ```
 
 ### 2. 转码 convert
 
 ```bash
-python skills/shared/scripts/audio_ops.py convert in.wav -o out.mp3 --bitrate 192k
-python skills/shared/scripts/audio_ops.py convert in.m4a -o out.wav --sample-rate 44100 --channels 2
+easel tool audio_ops convert in.wav -o out.mp3 --bitrate 192k
+easel tool audio_ops convert in.m4a -o out.wav --sample-rate 44100 --channels 2
 ```
 
 输出格式由扩展名决定（mp3/wav/m4a/aac）。
@@ -56,7 +56,7 @@ python skills/shared/scripts/audio_ops.py convert in.m4a -o out.wav --sample-rat
 ### 3. 音量归一化 normalize
 
 ```bash
-python skills/shared/scripts/audio_ops.py normalize in.mp3 -o out.mp3
+easel tool audio_ops normalize in.mp3 -o out.mp3
 ```
 
 默认 loudnorm 到 -14 LUFS / -1.5 dBTP（社媒/播客通用响度）。可用 `--i --tp --lra` 覆盖。
@@ -64,14 +64,14 @@ python skills/shared/scripts/audio_ops.py normalize in.mp3 -o out.mp3
 ### 4. 提取音轨 extract
 
 ```bash
-python skills/shared/scripts/audio_ops.py extract video.mp4 -o audio.m4a
-python skills/shared/scripts/audio_ops.py extract video.mp4 -o audio.aac --copy   # 不重编码，最快
+easel tool audio_ops extract video.mp4 -o audio.m4a
+easel tool audio_ops extract video.mp4 -o audio.aac --copy   # 不重编码，最快
 ```
 
 ### 5. 拼接 concat
 
 ```bash
-python skills/shared/scripts/audio_ops.py concat a.mp3 b.mp3 c.mp3 -o all.mp3
+easel tool audio_ops concat a.mp3 b.mp3 c.mp3 -o all.mp3
 ```
 
 按参数顺序拼接，重编码方式兼容不同采样率/容器。
@@ -79,7 +79,7 @@ python skills/shared/scripts/audio_ops.py concat a.mp3 b.mp3 c.mp3 -o all.mp3
 ### 6. 淡入淡出 fade
 
 ```bash
-python skills/shared/scripts/audio_ops.py fade in.mp3 -o out.mp3 --fade-in 2 --fade-out 3
+easel tool audio_ops fade in.mp3 -o out.mp3 --fade-in 2 --fade-out 3
 ```
 
 `--fade-out` 自动定位到结尾前 N 秒。
@@ -87,8 +87,8 @@ python skills/shared/scripts/audio_ops.py fade in.mp3 -o out.mp3 --fade-in 2 --f
 ### 7. 变速 speed（保持音高）
 
 ```bash
-python skills/shared/scripts/audio_ops.py speed in.mp3 -o out.mp3 --factor 1.5   # 1.5 倍速
-python skills/shared/scripts/audio_ops.py speed in.mp3 -o out.mp3 --factor 0.8   # 放慢
+easel tool audio_ops speed in.mp3 -o out.mp3 --factor 1.5   # 1.5 倍速
+easel tool audio_ops speed in.mp3 -o out.mp3 --factor 0.8   # 放慢
 ```
 
 基于 atempo 保音高，超 0.5-2.0 范围自动级联。
@@ -96,7 +96,7 @@ python skills/shared/scripts/audio_ops.py speed in.mp3 -o out.mp3 --factor 0.8  
 ### 8. 降噪 denoise（兜底，专项请用 audio-denoise）
 
 ```bash
-python skills/shared/scripts/audio_ops.py denoise in.wav -o out.wav --tier 2
+easel tool audio_ops denoise in.wav -o out.wav --tier 2
 ```
 
 ## 与 audio-denoise 的边界

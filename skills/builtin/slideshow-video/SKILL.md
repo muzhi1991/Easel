@@ -31,18 +31,18 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/slideshow.py`（`build -h` 看全部参数）。
+脚本位置：`skills/shared/scripts/slideshow.py`（`build -h` 看全部参数）。
 
 ### 基本用法
 ```bash
-python skills/shared/scripts/slideshow.py build \
+easel tool slideshow build \
   -i 1.jpg 2.jpg 3.jpg -o outputs/主题名/show.mp4 \
   --size 1080x1920 --per 3 --transition fade
 ```
 
 ### 带 BGM + 逐图字幕
 ```bash
-python skills/shared/scripts/slideshow.py build --images-dir ./photos \
+easel tool slideshow build --images-dir ./photos \
   -o outputs/主题名/show.mp4 \
   --bgm ./music.mp3 --bgm-volume 0.7 \
   --captions "开场一句|第二张说明|第三张说明"

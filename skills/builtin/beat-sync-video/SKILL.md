@@ -29,17 +29,17 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/beatsync.py`（`build -h` / `beats -h`）。
+脚本位置：`skills/shared/scripts/beatsync.py`（`build -h` / `beats -h`）。
 
 ### 1.（可选）先看节拍
 ```bash
-python skills/shared/scripts/beatsync.py beats --music <音乐>
+easel tool beatsync beats --music <音乐>
 # 打印 tempo(BPM) 与节拍时间点，用于判断 --every 该设多少
 ```
 
 ### 2. 生成卡点视频
 ```bash
-python skills/shared/scripts/beatsync.py build \
+easel tool beatsync build \
   -i 1.jpg 2.jpg 3.jpg 4.jpg --music <音乐> \
   -o outputs/主题名/show.mp4 \
   --size 1080x1920 --every 2 --effect zoom

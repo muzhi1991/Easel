@@ -29,6 +29,16 @@ def commands(path: Path):
             except ValueError:
                 continue
             for index, token in enumerate(tokens[:-1]):
+                if token == "easel" and tokens[index + 1] in {"run", "tool"}:
+                    action, *args = tokens[index + 1:]
+                    count = 2 if action == "run" else 1
+                    names = args[:count]
+                    if len(names) != count or not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", n) for n in names):
+                        yield line, ["skills/INVALID-COMMAND"]
+                    else:
+                        folder = "shared" if count == 1 else "builtin/" + names[0]
+                        yield line, [f"skills/{folder}/scripts/{names[-1]}.py", *args[count:]]
+                    break
                 if token in {"python", "python3"} and tokens[index + 1].endswith(".py"):
                     yield line, tokens[index + 1 :]
                     break
@@ -71,6 +81,13 @@ def cli_schema(script: Path) -> tuple[set[str], set[str]]:
             arg = node.args[0]
             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                 subcommands.add(arg.value)
+    # This wrapper parses its own options then forwards the rest to the
+    # verifier, renderer or vendored paper extraction tools.
+    if script.name == "easel_video.py" and script.parent.parent.name == "real-lab-paper2video-v1":
+        tools = script.parent.parent / "vendor/paper2assets/scripts"
+        for child in [script.with_name("verify_video.py"), *tools.glob("*.py")]:
+            options.update(cli_schema(child)[0])
+        options.update(OPTION_RE.findall(script.with_name("render.cjs").read_text().replace("'", " ")))
     return options, subcommands
 
 

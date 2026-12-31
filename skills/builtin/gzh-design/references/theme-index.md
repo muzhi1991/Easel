@@ -29,6 +29,6 @@
 
 1. 把主题组件库写入 `references/theme-{英文标识}.md`（格式要求见 SKILL.md「添加新主题的规范」）。
 2. 在上表登记一行；首个/最常用主题放第一行作为默认推荐。
-3. 跑 `python3 scripts/component_lint.py .` 确认 0 ERROR。
+3. 跑 `easel run gzh-design component_lint` 确认 0 ERROR。
 
 > 用户想要全新风格时，可走 `references/theme-generator.md` 的自定义主题生成流程：按偏好/参考图生成区块库（预览存 `assets/theme-previews/`），确认后转标准主题库并按上面流程登记。

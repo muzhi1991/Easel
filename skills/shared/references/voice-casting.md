@@ -96,7 +96,7 @@ GEMINI_API_KEY=<你的免费key>     #   --voice-id Kore（30 音色）
 | `zh-HK-HiuMaanNeural` 曉曼 | 香港女声（粤） | 港味女角 |
 | `zh-HK-WanLungNeural` 雲龍 | 香港男声（粤） | 港味男角 / 港片大佬 |
 
-> 完整列表：`python skills/shared/scripts/tts.py voices`（`--all` 看全量）。
+> 完整列表：`easel tool tts voices`（`--all` 看全量）。
 
 ## 二、同性别多角色怎么区分（关键）
 
@@ -159,13 +159,13 @@ GEMINI_API_KEY=<你的免费key>     #   --voice-id Kore（30 音色）
 
 **通用入口**（任意工作流，显式路径）：
 ```bash
-python skills/shared/scripts/multivoice.py cast init --cast outputs/配音/cast.json
-python skills/shared/scripts/multivoice.py cast add --cast outputs/配音/cast.json --name 林策 --engine clone --provider openai-compatible --voice-id FunAudioLLM/CosyVoice2-0.5B:benjamin --note "冷峻男主"
-python skills/shared/scripts/multivoice.py cast check --cast outputs/配音/cast.json
-python skills/shared/scripts/multivoice.py dub --cast outputs/配音/cast.json --lines outputs/配音/lines.json -o outputs/配音/voice.mp3
+easel tool multivoice cast init --cast outputs/配音/cast.json
+easel tool multivoice cast add --cast outputs/配音/cast.json --name 林策 --engine clone --provider openai-compatible --voice-id FunAudioLLM/CosyVoice2-0.5B:benjamin --note "冷峻男主"
+easel tool multivoice cast check --cast outputs/配音/cast.json
+easel tool multivoice dub --cast outputs/配音/cast.json --lines outputs/配音/lines.json -o outputs/配音/voice.mp3
 ```
 **短剧入口**（--series/--episode 便利层，路径自动推导）：
 ```bash
-python skills/builtin/short-drama/scripts/dubbing.py cast init --series "<剧名>"
-python skills/builtin/short-drama/scripts/dubbing.py align --series "<剧名>" --episode 1
+easel run short-drama dubbing cast init --series "<剧名>"
+easel run short-drama dubbing align --series "<剧名>" --episode 1
 ```

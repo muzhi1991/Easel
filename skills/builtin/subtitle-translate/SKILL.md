@@ -31,11 +31,11 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/subtitle_ops.py`（每个子命令支持 `-h`）。
+脚本位置：`skills/shared/scripts/subtitle_ops.py`（每个子命令支持 `-h`）。
 
 ### 1. 提取待译文本
 ```bash
-python skills/shared/scripts/subtitle_ops.py extract -i <字幕> -o /tmp/st_lines.txt
+easel tool subtitle_ops extract -i <字幕> -o /tmp/st_lines.txt
 ```
 每条字幕一行、行号与顺序固定。**记住总行数 N。**
 
@@ -49,15 +49,15 @@ python skills/shared/scripts/subtitle_ops.py extract -i <字幕> -o /tmp/st_line
 ### 3. 合并成双语 / 纯译文字幕
 ```bash
 # 双语 SRT（原文在上，译文在下）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans /tmp/st_trans.txt \
   -o outputs/主题名/<名>-bilingual.srt
 
 # 双语 ASS（原文白色较大 / 译文黄色略小，样式更佳，推荐用于硬烧录）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans /tmp/st_trans.txt \
   -o outputs/主题名/<名>-bilingual.ass --format ass
 
 # 纯译文（不保留原文）
-python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_trans.txt \
+easel tool subtitle_ops merge -i <字幕> --trans /tmp/st_trans.txt \
   -o outputs/主题名/<名>-<lang>.srt --trans-only
 ```
 `--order trans-top` 可让译文在上。
@@ -65,12 +65,12 @@ python skills/shared/scripts/subtitle_ops.py merge -i <字幕> --trans /tmp/st_t
 ### 4.（可选）烧录进视频
 ```bash
 # 硬烧录（烧进画面，推荐用 .ass 保留双语样式）
-python skills/shared/scripts/subtitle_ops.py burn -i <视频> \
+easel tool subtitle_ops burn -i <视频> \
   --sub outputs/主题名/<名>-bilingual.ass \
   -o outputs/主题名/<名>-sub.mp4
 
 # 软挂载（可在播放器开关，不改画面；mp4→mov_text，mkv→srt）
-python skills/shared/scripts/subtitle_ops.py burn -i <视频> \
+easel tool subtitle_ops burn -i <视频> \
   --sub outputs/主题名/<名>-bilingual.srt \
   -o outputs/主题名/<名>-sub.mp4 --soft
 ```

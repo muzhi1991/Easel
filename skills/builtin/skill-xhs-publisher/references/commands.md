@@ -1,19 +1,19 @@
 # xhs-publisher 命令样例
 
-> 统一走 `skills/shared/scripts/xhs_publish.py`（Playwright，headless 可用）。CWD=项目根。
+> 统一走 `skills/shared/scripts/xhs_publish.py`（Playwright，headless 可用）。CWD=业务工作目录。
 > 流程/选择器移植自 xpzouying/xiaohongshu-mcp。旧 CDP 脚本已退役删除。
 
 ## 环境检查
 
 ```bash
-python skills/shared/scripts/xhs_publish.py check
+easel tool xhs_publish check
 # ✅ playwright 已安装 / ✅ chromium 内核 / 登录态目录
 ```
 
 ## 登录（headless：抠二维码成图片扫码）
 
 ```bash
-python skills/shared/scripts/xhs_publish.py login
+easel tool xhs_publish login
 # 把登录二维码抠成 PNG → 默认 outputs/_login/xhs-login-qrcode.png（可在 Easel Web UI 的 outputs 查看）
 # 用小红书 App 扫这张图 → 脚本轮询到登录成功后持久化 cookie（下次免登）
 #   --qr-out <path>   自定义二维码输出路径
@@ -30,7 +30,7 @@ python skills/shared/scripts/xhs_publish.py login
 ## 发布前预检（dry-run，离线不启浏览器）
 
 ```bash
-python skills/shared/scripts/xhs_publish.py plan \
+easel tool xhs_publish plan \
   --title "500元改造出租屋の神仙好物" \
   --content "分享几个平价好物……" \
   --images /abs/a.jpg,/abs/b.jpg \
@@ -42,18 +42,18 @@ python skills/shared/scripts/xhs_publish.py plan \
 
 ```bash
 # dry-run（默认，不加 --exec 不会真发）
-python skills/shared/scripts/xhs_publish.py publish \
+easel tool xhs_publish publish \
   --title "标题" --content "正文" --images /abs/a.jpg,/abs/b.jpg --tags "AI,教程"
 
 # 真正发布（首次建议 --headed 观察选择器，OK 后去掉转 headless）
-python skills/shared/scripts/xhs_publish.py publish --exec --headed \
+easel tool xhs_publish publish --exec --headed \
   --title "标题" --content "正文" --images /abs/a.jpg,/abs/b.jpg --tags "AI,教程"
 ```
 
 ## 视频发布
 
 ```bash
-python skills/shared/scripts/xhs_publish.py publish-video --exec --headed \
+easel tool xhs_publish publish-video --exec --headed \
   --title "标题" --content "正文" --video /abs/clip.mp4 --tags "vlog"
 # 视频上传后脚本等发布按钮可点击（最长 10min = 平台处理完成）再提交
 ```
@@ -84,4 +84,4 @@ python skills/shared/scripts/xhs_publish.py publish-video --exec --headed \
 - **未登录**：先 `login` 扫码。
 - **步骤超时 / 找不到元素**：小红书改版了——改 `xhs_publish.py` 顶部 `SELECTORS` 字典（单点维护，每条标了参考源），先 `--headed` 观察定位。
 - **发布未确认成功**：脚本以「URL 离开 /publish/publish」判成功；若卡在发布页说明平台校验未过（标题/正文超限、内容违规等），按提示排查。
-- **自检**：`python skills/shared/scripts/xhs_publish.py selftest`（离线，验选择器字典/标题算法/参数解析）。
+- **自检**：`easel tool xhs_publish selftest`（离线，验选择器字典/标题算法/参数解析）。

@@ -26,15 +26,15 @@ layer: discover
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-rss-aggregator/scripts/rss_digest.py`。
+脚本位置：`scripts/rss_digest.py`。
 
 ```bash
 # 聚合多源，过滤 AI/大模型，最近 7 天，输出 Markdown 摘要
-python <skill>/scripts/rss_digest.py fetch --feeds feeds.txt \
+easel run skill-rss-aggregator rss_digest fetch --feeds feeds.txt \
   --keyword AI,大模型,Agent --since 7 -o outputs/资讯简报/digest.md
 
 # 单个源快速看
-python <skill>/scripts/rss_digest.py fetch --url https://example.com/feed.xml --limit 20
+easel run skill-rss-aggregator rss_digest fetch --url https://example.com/feed.xml --limit 20
 ```
 
 `feeds.txt` 每行一个 URL（`#` 开头为注释）。输出 `.md` 自动 Markdown，否则 JSON。

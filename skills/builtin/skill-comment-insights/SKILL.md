@@ -34,13 +34,13 @@ layer: attribute
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/builtin/skill-comment-insights/scripts/comment_insights.py`。
+脚本位置：`scripts/comment_insights.py`。
 
 ```bash
-python <skill>/scripts/comment_insights.py analyze -i comments.txt --top 20 \
+easel run skill-comment-insights comment_insights analyze -i comments.txt --top 20 \
   -o outputs/主题名/report.json
 # CSV 指定列
-python <skill>/scripts/comment_insights.py analyze -i comments.csv --column 评论内容
+easel run skill-comment-insights comment_insights analyze -i comments.csv --column 评论内容
 ```
 
 ## 结果怎么用

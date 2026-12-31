@@ -6,7 +6,7 @@ layer: produce
 
 # 文字转语音配音（TTS Voiceover）
 
-> **配置检查路径铁律**：先 `cd` 到 运行时说明给出的 Easel 项目根，确认当前目录有 `.env` 和 `skills/shared/scripts/`。媒体实例先用项目根的 `.venv/bin/python -m easel.media providers` / `skills/shared/scripts/tts.py voices` 核查；旧云 TTS 配置用项目根的 `skills/shared/scripts/model_registry.py configured --group voice --env-file .env` 和 `skills/shared/scripts/voice_clone.py check ... --env-file .env` 判断；不得在 workspace 跑 `./shared/scripts/...`，也不得用 `env` / `printenv` 推断 Key/URL 缺失。
+> 保持业务工作目录，先用 `easel python -m easel.media providers` 核对媒体实例，再运行本技能的配置检查。支持时显式传 `--env-file .env`。只看脱敏结果，禁止打印凭证或根据环境变量缺失推断未配置。 旧云语音配置可用 `easel tool model_registry configured --group voice --env-file .env` 核查。
 
 把文案 / 脚本合成为 AI 语音（口播、旁白、朗读）。共享脚本 `skills/shared/scripts/tts.py speak`：
 **默认顺序**：显式引擎/媒体实例 → 设置页配音默认媒体实例 → 旧 `VOICE_PROVIDER` → Edge。
@@ -41,32 +41,32 @@ export https_proxy=http://<代理host>:<端口> http_proxy=http://<代理host>:<
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/tts.py`。每个子命令支持 `-h`。
+脚本位置：`skills/shared/scripts/tts.py`。每个子命令支持 `-h`。
 
 ### 0. 挑音色（可选）
 
 ```bash
-python skills/shared/scripts/tts.py voices          # 默认媒体服务音色；未配置时为 Edge
-python skills/shared/scripts/tts.py voices --engine edge --all    # Edge 全量中文音色（需外网）
+easel tool tts voices          # 默认媒体服务音色；未配置时为 Edge
+easel tool tts voices --engine edge --all    # Edge 全量中文音色（需外网）
 ```
 
 ### 1. 合成配音 speak
 
 ```bash
 # 最简：一句话 → mp3
-python skills/shared/scripts/tts.py speak --text "欢迎来到本期内容" \
+easel tool tts speak --text "欢迎来到本期内容" \
   -o outputs/主题名/intro.mp3
 
 # 手动选择 Edge：长文本 + 换音色 + 加速 10%
-python skills/shared/scripts/tts.py speak --engine edge --file script.txt \
+easel tool tts speak --engine edge --file script.txt \
   -o outputs/主题名/narration.mp3 --voice zh-CN-YunxiNeural --rate +10%
 
 # 同步出 SRT 字幕（视频烧字幕用）
-python skills/shared/scripts/tts.py speak --file script.txt \
+easel tool tts speak --file script.txt \
   -o outputs/主题名/vo.mp3 --subtitle outputs/主题名/vo.srt
 
 # 输出 wav（需 ffmpeg，便于后续无损处理）
-python skills/shared/scripts/tts.py speak --text "……" \
+easel tool tts speak --text "……" \
   -o outputs/主题名/vo.wav --format wav
 ```
 
@@ -78,14 +78,14 @@ Edge 专用参数：`--rate +10%`（语速）、`--volume +20%`（音量）、`-
 
 ```bash
 # ① 音频文件内配音 + BGM 混音（配音 1.0 / BGM 0.3）→ 用 audio_mix.py
-python skills/shared/scripts/audio_mix.py mix --voice vo.mp3 --bgm bgm.mp3 \
+easel tool audio_mix mix --voice vo.mp3 --bgm bgm.mp3 \
   --voice-volume 1.0 --bgm-volume 0.3 -o vo_bgm.mp3
 
 # ② 配音音量归一化到社媒响度（-14 LUFS）
-python skills/shared/scripts/audio_ops.py normalize vo.mp3 -o vo_norm.mp3
+easel tool audio_ops normalize vo.mp3 -o vo_norm.mp3
 
 # ③ 把配音作为旁白加到视频
-python skills/shared/scripts/video_ops.py bgm -i clip.mp4 -o clip_vo.mp4 \
+easel tool video_ops bgm -i clip.mp4 -o clip_vo.mp4 \
   --music vo.mp3 --voice-volume 0.4 --music-volume 1.0 --music-loop-off
 ```
 
@@ -117,10 +117,10 @@ python skills/shared/scripts/video_ops.py bgm -i clip.mp4 -o clip_vo.mp4 \
 ## 内网配音与手动选择
 
 ```bash
-python skills/shared/scripts/tts.py speak --text "欢迎收听本期内容。" -o outputs/中文解说/voice.mp3 --subtitle outputs/中文解说/voice.srt
-python skills/shared/scripts/tts.py speak --provider internal-qwen-tts --voice vivian --instructions "自然亲切" --text "你好。" -o outputs/中文解说/voice.wav
-python skills/shared/scripts/tts.py speak --engine closed --text "你好。" -o outputs/中文解说/fish.mp3
-python skills/shared/scripts/tts.py speak --engine edge --text "你好。" -o outputs/中文解说/edge.mp3
+easel tool tts speak --text "欢迎收听本期内容。" -o outputs/中文解说/voice.mp3 --subtitle outputs/中文解说/voice.srt
+easel tool tts speak --provider internal-qwen-tts --voice vivian --instructions "自然亲切" --text "你好。" -o outputs/中文解说/voice.wav
+easel tool tts speak --engine closed --text "你好。" -o outputs/中文解说/fish.mp3
+easel tool tts speak --engine edge --text "你好。" -o outputs/中文解说/edge.mp3
 ```
 
 `closed` 调用旧 VOICE_PROVIDER（当前用户 Fish）；不是固定指向 Fish。内网服务每段最多200字符，按句合成 WAV，按真实段时长写句级字幕，最后转目标格式。`.tts.json` 记录实际供应商、模型、音色及时间戳来源；不宣称逐字对齐。Edge 的 rate/volume/pitch 不适用于此适配器，使用 instructions 描述风格。输出写 `outputs/<具体主题>/`。

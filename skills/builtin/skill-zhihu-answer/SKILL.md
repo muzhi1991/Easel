@@ -12,7 +12,7 @@ layer: publish
 # skill-zhihu-answer（发布层 · 知乎问答回答）
 
 > 在知乎问答帖子下发布原创回答：搜索热门问题 → 检查可答性 → 调用制作层 SKILL 写内容 → Playwright 发布。
-> 核心脚本：`skills/shared/scripts/zhihu_answer.py`（CWD=项目根）。命令速查见 `references/commands.md`。
+> 核心脚本：`skills/shared/scripts/zhihu_answer.py`（CWD=业务工作目录）。命令速查见 `references/commands.md`。
 
 ---
 
@@ -91,7 +91,7 @@ can_answer = has_write and not already_answered
 ## Step 4：发布前人设检查
 
 ```bash
-cd <项目根> && python skills/shared/scripts/persona_gate.py check --score <评分>
+easel tool persona_gate check --score <评分>
 # 始终退出码 0；低于 80 分时告知偏离点，但不阻断用户发布
 ```
 
@@ -101,15 +101,15 @@ cd <项目根> && python skills/shared/scripts/persona_gate.py check --score <�
 
 ```bash
 # Dry-run 预检（默认，不真正发布）
-cd <项目根> && python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question <问题URL> --content-file <回答内容.md>
 
 # 正式发布
-cd <项目根> && python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question <问题URL> --content-file <回答内容.md> --exec
 
 # 调试模式（有头浏览器，首次校验选择器时用）
-cd <项目根> && python skills/shared/scripts/zhihu_answer.py \
+easel tool zhihu_answer \
     --question <问题URL> --content-file <回答内容.md> --exec --headed
 ```
 
@@ -149,10 +149,10 @@ if (pub) { pub.scrollIntoView({block:'center'}); pub.dispatchEvent(new MouseEven
 ## Step 6：发布后留痕
 
 ```bash
-cd <项目根> && python skills/shared/scripts/persona_gate.py record \
+easel tool persona_gate record \
     --topic <主题> --profile <画像> --score <评分> --verdict <pass|warn>
 
-cd <项目根> && python skills/builtin/skill-publish-log/scripts/log.py record \
+easel run skill-publish-log log record \
     --platform 知乎 --title <问题标题> --profile <画像> \
     --persona-score <评分> --persona-verdict <结论> --skill-source zhihu-answer
 ```
@@ -181,7 +181,7 @@ cd <项目根> && python skills/builtin/skill-publish-log/scripts/log.py record 
 ## 依赖与验证
 
 ```bash
-python skills/shared/scripts/zhihu_answer.py --selftest              # 脚本自测（不启浏览器）
-python skills/shared/scripts/account_stats.py check                  # playwright 环境
-python skills/shared/scripts/web_publisher.py whoami --platform zhihu # 知乎登录态
+easel tool zhihu_answer --selftest              # 脚本自测（不启浏览器）
+easel tool account_stats check                  # playwright 环境
+easel tool web_publisher whoami --platform zhihu # 知乎登录态
 ```

@@ -5,7 +5,7 @@
 ## 准备环境
 
 ```bash
-python <skill>/scripts/easel_video.py assets check
+easel run real-lab-paper2video-v1 easel_video assets check
 ```
 
 基础依赖：Python≥3.10、PyMuPDF、Pillow、NumPy、Poppler的 `pdftotext` / `pdftoppm`。arXiv源码包建议使用Python≥3.12；二维码需要qrcode；SVG Logo可用CairoSVG或Python Playwright；EPS/PS转换可用Ghostscript。check列出当前环境能力，按实际提取路径补齐依赖。
@@ -24,13 +24,13 @@ python <skill>/scripts/easel_video.py assets check
 | 只有PDF | 先自动提取，再补齐检测遗漏的图表 |
 
 ```bash
-python <skill>/scripts/easel_video.py assets source --images <full-figure.png> <full-table.pdf> --outdir <bundle>
+easel run real-lab-paper2video-v1 easel_video assets source --images <full-figure.png> <full-table.pdf> --outdir <bundle>
 # arXiv源码路径：
-python <skill>/scripts/easel_video.py assets source --arxiv <id-with-version> --outdir <bundle>
+easel run real-lab-paper2video-v1 easel_video assets source --arxiv <id-with-version> --outdir <bundle>
 # 原图已导入后，补充文本、caption及候选元数据：
-python <skill>/scripts/easel_video.py assets extract <paper.pdf> --outdir <bundle> --no-figures
+easel run real-lab-paper2video-v1 easel_video assets extract <paper.pdf> --outdir <bundle> --no-figures
 # 直接从PDF提取文本与图像：
-python <skill>/scripts/easel_video.py assets extract <paper.pdf> --outdir <bundle>
+easel run real-lab-paper2video-v1 easel_video assets extract <paper.pdf> --outdir <bundle>
 ```
 
 将提取清单与PDF逐图对照。source成功表示至少产出一张图；多includegraphics的figure在此解析器中只取得第一张，因此组合图使用PDF完整区域导出。自动检测遗漏的图表可用PyMuPDF page clip高分辨率补齐，并记录页面、边界和尺寸。
@@ -48,7 +48,7 @@ python <skill>/scripts/easel_video.py assets extract <paper.pdf> --outdir <bundl
 在 `<bundle>/assets/meta/paper_spec.md` 中组织事实与候选讲稿。YAML前言可含title、authors、institutes、venue、paper_url、code_url、title_audio_script；正文按Problem、Motivation、Contribution、Method、Dataset / Benchmark、Key Result、Ablation Study、Headline Numbers、Takeaway组织，每节使用 `**Necessary:**`、`**Additional:**` 和 `**Audio script:**`。按论文实际内容填写，再为视频选取和合并段落。
 
 ```bash
-python <skill>/scripts/easel_video.py assets package <paper.pdf> --outdir <bundle> --skip-extract --paper-spec <bundle>/assets/meta/paper_spec.md
+easel run real-lab-paper2video-v1 easel_video assets package <paper.pdf> --outdir <bundle> --skip-extract --paper-spec <bundle>/assets/meta/paper_spec.md
 ```
 
 `--skip-extract`复用已整理的原图。生成 `manifest.json` 和 `assets/meta/{sections,narration}.json`；将narration作为配音稿输入，再依据用户选择的声音生成音轨及实际对齐时间。
@@ -58,9 +58,9 @@ python <skill>/scripts/easel_video.py assets package <paper.pdf> --outdir <bundl
 片尾需要论文/代码入口时生成二维码；版式需要机构或会议标识时按已核实身份获取Logo。
 
 ```bash
-python <skill>/scripts/easel_video.py assets qr --outdir <bundle> --from-metadata <bundle>/assets/meta/metadata.json
-python <skill>/scripts/easel_video.py assets logos --outdir <bundle> --names '<institute names separated by semicolons>'
-python <skill>/scripts/easel_video.py assets venue-logo --outdir <bundle> --venue '<verified venue>'
+easel run real-lab-paper2video-v1 easel_video assets qr --outdir <bundle> --from-metadata <bundle>/assets/meta/metadata.json
+easel run real-lab-paper2video-v1 easel_video assets logos --outdir <bundle> --names '<institute names separated by semicolons>'
+easel run real-lab-paper2video-v1 easel_video assets venue-logo --outdir <bundle> --venue '<verified venue>'
 ```
 
 Logo缺失时采用文字名称。素材齐备后，使用 `assets/meta/{text.txt,captions.json,figures.json,metadata.json}`、完整图片与来源记录继续制作视频。打包时将机器绝对路径转换为包内相对路径，并保留源PDF哈希。

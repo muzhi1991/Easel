@@ -55,7 +55,7 @@ layer: produce
 8. **写 CTA** — 按目标动作产出 2-3 个 CTA 备选。
 9. **字数校验（有长度约束的类型必做）** — 信息流广告、详情页首屏、落地页等有字符/篇幅限制的，用脚本判定不靠肉眼数：
    ```bash
-   python3 skills/shared/scripts/wordcount.py count -f outputs/主题名/copy.txt
+   easel tool wordcount count -f outputs/主题名/copy.txt
    ```
    读 `social_count` 与投放位的字符上限比对，超限交给 `text-condenser` 压缩后重数。
 10. **组装交付** — 按「输出」格式组装文案 + 标注 + 备选，写入 `outputs/`。

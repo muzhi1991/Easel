@@ -30,11 +30,11 @@ Markdown 大纲（用标题 `#`/`##`/`###` 表示层级，`-` 列表表示叶子
 
 ## 执行
 
-脚本路径（相对项目根）：`skills/shared/scripts/mindmap.py`（`make -h`）。
+脚本位置：`skills/shared/scripts/mindmap.py`（`make -h`）。
 
 ```bash
 # 先把内容整理成 Markdown 大纲（你来做），存为 outline.md，再：
-python skills/shared/scripts/mindmap.py make -i outline.md \
+easel tool mindmap make -i outline.md \
   -o outputs/主题名/mm.html --png
 ```
 `-i -` 可从 stdin 读；`--title` 自定义标题；`--bg` 背景色。

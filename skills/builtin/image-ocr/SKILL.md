@@ -15,10 +15,10 @@ layer: produce
 ## 执行步骤
 
 1. 确认图片已落地到本地，选择具体主题目录。暂不直接接受 PDF、视频或远程 URL，不临时拼接网络请求。
-2. 在 Easel 项目根目录，用项目虚拟环境运行：
+2. 在业务工作目录运行：
 
 ```bash
-.venv/bin/python skills/shared/scripts/ocr.py --src <本地图片> --out outputs/<具体主题>/ocr.json
+easel tool ocr --src <本地图片> --out outputs/<具体主题>/ocr.json
 ```
 
 3. 默认使用设置页“文字识别”的默认实例；显式选择时加 `--provider <实例ID>`。未配置或失败应报告错误，不自动改用聊天模型或下载模型。

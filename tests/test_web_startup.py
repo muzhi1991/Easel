@@ -59,7 +59,7 @@ def test_ready_gateway_allows_supervised_web_start(tmp_path, monkeypatch):
         web_startup.main()
     assert error.value.code == 7
     ready.assert_called_once()
-    assert supervise.call_args.args[2] == [str(tmp_path / '.venv/bin/easel'), 'web', '--port', '7860']
+    assert supervise.call_args.args[2] == [web_startup.sys.executable, '-m', 'easel', 'web', '--port', '7860']
 
 
 def test_other_runtime_keeps_direct_web_execution(tmp_path, monkeypatch):
@@ -73,7 +73,7 @@ def test_other_runtime_keeps_direct_web_execution(tmp_path, monkeypatch):
     monkeypatch.setattr(web_startup.sys, 'argv', ['web_startup'])
     web_startup.main()
     supervise.assert_not_called()
-    assert execute.call_args.args[1] == ['easel', 'web']
+    assert execute.call_args.args[1] == [web_startup.sys.executable, '-m', 'easel', 'web']
 
 
 def test_recovery_failure_is_retried_without_replaying_web(tmp_path, monkeypatch):

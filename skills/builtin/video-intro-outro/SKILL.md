@@ -32,11 +32,11 @@ layer: produce
 
 ## 执行步骤
 
-脚本路径（相对项目根）：`skills/shared/scripts/intro_outro.py`（各子命令支持 `-h`）。
+脚本位置：`skills/shared/scripts/intro_outro.py`（各子命令支持 `-h`）。
 
 ### 1. 生成片头卡片
 ```bash
-python skills/shared/scripts/intro_outro.py card \
+easel tool intro_outro card \
   --title "本期主题" --subtitle "3 分钟讲清楚" \
   --gradient --color 0x1a2a6c --color2 0xb21f1f \
   --size 1080x1920 --duration 2.5 -o outputs/主题名/intro.mp4
@@ -44,7 +44,7 @@ python skills/shared/scripts/intro_outro.py card \
 
 ### 2. 生成片尾卡片（带关注引导）
 ```bash
-python skills/shared/scripts/intro_outro.py card --preset outro \
+easel tool intro_outro card --preset outro \
   --title "感谢观看" --cta "点赞 + 关注 不迷路" \
   --color black --size 1080x1920 --duration 2.5 \
   -o outputs/主题名/outro.mp4
@@ -55,13 +55,13 @@ python skills/shared/scripts/intro_outro.py card --preset outro \
 ### 3. 拼接到主视频
 ```bash
 # 硬切（默认，最稳）
-python skills/shared/scripts/intro_outro.py attach --main <主视频> \
+easel tool intro_outro attach --main <主视频> \
   --intro outputs/主题名/intro.mp4 \
   --outro outputs/主题名/outro.mp4 \
   -o outputs/主题名/<名>-final.mp4
 
 # 淡入淡出转场
-python skills/shared/scripts/intro_outro.py attach --main <主视频> \
+easel tool intro_outro attach --main <主视频> \
   --intro outputs/主题名/intro.mp4 --transition fade --trans-duration 0.5 \
   -o outputs/主题名/<名>-final.mp4
 ```

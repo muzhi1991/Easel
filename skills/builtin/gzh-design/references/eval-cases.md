@@ -69,10 +69,10 @@
 改了组件库或 SKILL 后，按这个闭环验证，确保不引入排版反模式（大空白、左对齐占位、正文虚线框、平台禁用项）：
 
 1. **改** 组件库 / SKILL / 脚本
-2. **源头关**：`python3 scripts/component_lint.py .`
+2. **源头关**：`easel run gzh-design component_lint`
    扫所有组件库的 ```html 块，检测 `white-space:pre`（大空白）、四周虚线框 `border:…dashed`（正文，居中占位块豁免）、平台禁用项（div/class/id/style/grid/position/var/@media）。须 **0 ERROR**。
 3. **生成** 用改后的 skill 排版 `assets/sample-article.md`（或真实文章）
-4. **产物关**：`python3 scripts/validate_gzh_html.py <产物.html>`
+4. **产物关**：`easel run gzh-design validate_gzh_html <产物.html>`
    检测禁用标签、`<span leaf>` 包裹、半角标点。须 **0 ERROR、半角 0 WARN**。
 5. 任一关不过 → 回第 1 步，直到两关全绿。
 
