@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from easel.timeouts import TIMEOUT_HERMES_SKILL_LOCK
 from easel.harnesses.base import HarnessError
 from easel.harnesses.commands import hermes_command
 from easel.harnesses.hermes import HermesAdapter
@@ -172,7 +173,7 @@ def lock_external(home: Path, source: Path, cli: str) -> None:
 
     for name in missing():
         subprocess.run([cli, "--profile", "easel", "curator", "lock", name],
-                       env=HermesAdapter._profile_env(os.environ), check=True, timeout=30,
+                       env=HermesAdapter._profile_env(os.environ), check=True, timeout=TIMEOUT_HERMES_SKILL_LOCK,
                        capture_output=True)
     if missing():
         raise RuntimeError("技能内容锁未全部生效，停止部署")

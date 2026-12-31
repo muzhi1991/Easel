@@ -9,7 +9,6 @@ import shutil
 import sys
 import unicodedata
 
-import yaml
 
 BASE = ".easel-baseline"
 SKILLS = Path("skills")
@@ -127,6 +126,8 @@ def prepare(stage: Path, previous: Path | None) -> None:
 
 
 def protected(root: Path):
+    import yaml  # Bundle preparation runs before the runtime dependencies are installed.
+
     for entry in sorted((root / "skills/builtin").glob("*/SKILL.md")):
         folder = entry.parent
         try:

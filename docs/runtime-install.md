@@ -20,7 +20,7 @@ easel run gzh-design component_lint
 ## 首次部署或升级
 
 1. 从已验证的 dev 部署包核对 SHA256SUMS。也可在已构建前端的仓库用 `python scripts/build_deployment_bundle.py --output-dir "$OUT"` 打包。包中只有提交过的程序及前端。核对未提交的实例改动，单独备份。确认没有排队、生成、发布或复盘任务，暂停写入，备份启动项、旧安装、Hermes 专属 profile、业务工作空间和用户级入口。保留 SQLite 配套文件。仅停止 Easel Web，不重启共享 Hermes Gateway。
-2. 用独立临时目录解压。第一次只传 --workspace，升级必须传 --previous，指向仍在原位置的旧安装。以下命令用于 macOS 或 Linux，路径变量均为绝对路径。脚本只修改新解压的包，失败时保留旧安装。
+2. 用独立临时目录解压。第一次只传 --workspace，升级必须传 --previous，指向仍在原位置的旧安装。以下命令使用 Bash 和 Python 3.10 以上版本，路径变量均为绝对路径。脚本只修改新解压的包，失败时保留旧安装。
 
 ```bash
 set -e
@@ -40,7 +40,15 @@ python3 "$STAGE/easel/scripts/prepare_runtime.py" "${args[@]}"
 uv venv --python 3.13 "$APP/.venv"
 uv pip install --python "$APP/.venv/bin/python" -e "$APP" -e "$APP/integrations/media-adapters"
 uv pip check --python "$APP/.venv/bin/python"
-ln -s "$APP/bin/easel" "$HOME/.local/bin/easel"
+ENTRY="$HOME/.local/bin/easel"
+if [ -L "$ENTRY" ]; then
+    test "$(readlink "$ENTRY")" = "$APP/bin/easel"
+elif [ -e "$ENTRY" ]; then
+    echo "已有其他启动器，保留原文件" >&2
+    exit 1
+else
+    ln -s "$APP/bin/easel" "$ENTRY"
+fi
 cd "$WS"
 "$HOME/.local/bin/easel" doctor --runtime
 ```

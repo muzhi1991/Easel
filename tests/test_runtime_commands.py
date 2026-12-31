@@ -178,7 +178,7 @@ def test_prepared_bundle_writes_and_serves_from_business_cwd(tmp_path):
     (app / "scripts").mkdir()
     installer = app / "scripts/prepare_runtime.py"
     shutil.copy2(ROOT / "scripts/prepare_runtime.py", installer)
-    subprocess.run([sys.executable, str(installer), "--workspace", str(ws)], check=True)
+    subprocess.run([sys.executable, "-I", "-S", str(installer), "--workspace", str(ws)], check=True)
     # Isolated prefix, no pip or network. Share only installed dependencies.
     env = app / ".venv"
     venv.create(env, with_pip=False)

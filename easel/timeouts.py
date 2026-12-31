@@ -35,6 +35,7 @@ TIMEOUT_DIRECT = 300     # 轻量直接执行层
 TIMEOUT_CHAT = TIMEOUT_PRODUCE   # chat 可能中途触发制作任务，按制作层预算
 TIMEOUT_LOCAL_AGENT_CONFIG = 25  # 本机 Agent 插件发现、登录检查、配置校验
 
+TIMEOUT_HERMES_SKILL_LOCK = 30  # 逐个写入 Hermes 技能内容锁
 TIMEOUT_LOCAL_AGENT_INSTALL = 300  # 官方 Codex 插件首次安装及实例登记
 
 TIMEOUT_CHAT_MEDIA = 10  # 对话结束后读取本轮媒体引用；不重新调用模型
