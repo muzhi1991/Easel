@@ -3,6 +3,7 @@ from dataclasses import replace
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -121,10 +122,60 @@ def test_openclaw_sync_uses_shared_workspace_and_preserves_instruction_source(tm
     assert "当前执行引擎：OpenClaw" in instructions
     assert f'cd "{root}"' in instructions
     assert (target / "easel-profiles").resolve() == root / "profiles"
-    assert (target / "outputs").resolve() == root / "outputs"
+    assert (target / "outputs").is_symlink()
+    assert (target / "outputs").samefile(root / "outputs")
     original_skills = {skill.name for skill in (root / "skills" / "builtin").iterdir() if skill.is_dir()}
     assert {skill.name for skill in (target / "skills").iterdir()} == original_skills
     assert (target / "shared" / "scripts" / "web_publisher.py").is_file()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Bash workspace sync is Unix-only")
+@pytest.mark.parametrize("existing", ["fresh", "directory", "file", "wrong-link", "broken-link"])
+def test_openclaw_output_link_before_sync(tmp_path, existing):
+    root = tmp_path / "clean checkout"
+    workspace_at(root)
+    script = root / "agents/sync.sh"
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "agents/sync.sh", script)
+    target = tmp_path / "openclaw workspace"
+    target.mkdir()
+    memory = target / "MEMORY.md"
+    memory.write_text("keep")
+    outputs = target / "outputs"
+    if existing == "directory":
+        outputs.mkdir()
+        (outputs / "draft.md").write_text("draft")
+        (outputs / ".hidden").write_text("hidden")
+    elif existing == "file":
+        outputs.write_text("file")
+    elif existing.endswith("-link"):
+        outputs.symlink_to(tmp_path / existing)
+        if existing == "wrong-link":
+            (tmp_path / existing).mkdir()
+
+    def sync():
+        return subprocess.run(
+            ["bash", str(script)], cwd=root, capture_output=True, text=True, timeout=15,
+            env={"PATH": os.environ["PATH"], "HOME": str(tmp_path),
+                 "EASEL_OPENCLAW_WORKSPACE": str(target)},
+        )
+
+    result = sync()
+    if existing == "fresh":
+        assert result.returncode == 0, result.stderr
+        assert outputs.is_symlink() and outputs.is_dir()
+        (outputs / "saved").write_text("ok")
+        assert sync().returncode == 0
+        assert (root / "outputs/saved").read_text() == "ok"
+        return
+    assert result.returncode != 0 and "outputs" in result.stderr
+    assert memory.read_text() == "keep"
+    if existing == "directory":
+        assert (outputs / "draft.md").read_text() == "draft"
+        assert (outputs / ".hidden").read_text() == "hidden"
+    elif existing == "file":
+        assert outputs.read_text() == "file"
+    else:
+        assert outputs.readlink() == tmp_path / existing
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Bash workspace sync is Unix-only")
