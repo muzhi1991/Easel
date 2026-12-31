@@ -100,6 +100,13 @@ def test_hermes_native_new_and_resume(instance, monkeypatch):
         assert "author-rules" not in prompt and "author-identity" not in prompt
         assert "人工提交" in prompt and "profiles/养生/memory.md" in prompt
         assert prompt.count("<easel_reminder>") == 1
+        context = ET.fromstring("<turn>" + prompt + "</turn>").findtext("easel_context")
+        assert str(ws / "outputs") in context
+        assert str(root / "outputs") not in context
+        reminder = ET.fromstring("<turn>" + prompt + "</turn>").findtext("easel_reminder")
+        assert str(root / "skills/builtin") in reminder
+        assert "本轮重新读取" in reminder and "原要求" in reminder
+        assert "公众号" not in reminder
     assert prompts[-1].endswith("<user_message>\n好的。\n</user_message>")
     assert not (root / "outputs").exists()
     assert account_scope._hermes_file(ws, bound[-1]).is_file()
