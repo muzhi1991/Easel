@@ -17,6 +17,10 @@ def _discover_root() -> Path:
     if configured:
         return Path(configured).expanduser().resolve()
     for parent in (Path(__file__).resolve().parent, *Path(__file__).resolve().parents):
+        # A fresh checkout has no outputs yet. A migrated checkout links it
+        # to the data directory, which must never become the program root.
+        if (parent / "easel/instance.py").is_file():
+            return parent
         outputs = parent / "outputs"
         if outputs.exists():
             # The OpenClaw workspace exposes outputs as a symlink to the project.

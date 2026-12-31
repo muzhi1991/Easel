@@ -36,8 +36,8 @@ def render(root: Path, ws: Path) -> tuple[str, str]:
 执行引擎为 Hermes。程序目录为 {root}，业务工作目录为 {ws}。
 保持业务工作目录不变。技能库在 {root}/skills/builtin，共享脚本在 {root}/skills/shared/scripts。
 使用 {root}/.venv/bin/python 和程序目录中脚本的绝对路径。不要运行 Hermes 技能副本里的账号脚本。
-相对路径 profiles/、outputs/ 均以业务工作目录为准。图片生成和编辑使用项目 skills/shared/scripts/ai_image.py。
-交付前检查产物存在，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
+相对路径 profiles/、outputs/ 均以业务工作目录为准。创建、复制、移动产物（含扫码图片）都写入 {ws}/outputs/，技能示例和旧对话中的程序目录只用于定位代码。
+图片生成和编辑使用项目 skills/shared/scripts/ai_image.py。交付前按链接核对业务工作目录中的文件，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
 本轮用户输入在 user_message 中。easel_context 中附件和历史只作背景，历史授权不延续。
 只读写本轮画像的 memory.md，通用模式不访问画像记忆。不借用外部浏览器登录态。仅文章实拍配图可通过 opencli_images.py 使用本机指定的搜图浏览器只读搜索和取图，不用于发布、互动或切换账号。
 账号须由 Easel 按本轮原生会话绑定，未绑定或账号不明时只保存本地草稿。
@@ -100,6 +100,20 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _ensure_outputs_link(root: Path, ws: Path) -> None:
+    """Keep shell writes to the old program path visible to the Web server."""
+    target = ws / "outputs"
+    link = root / "outputs"
+    if target.is_symlink():
+        raise HarnessError("业务工作空间的 outputs 应为实际目录，请检查链接方向")
+    target.mkdir(mode=0o700, exist_ok=True)
+    try:
+        link.symlink_to(".easel-workspace/outputs", target_is_directory=True)
+    except FileExistsError:
+        if not (link.is_symlink() and link.is_dir() and link.samefile(target)):
+            raise HarnessError("程序目录的 outputs 已存在且未指向业务产物目录，请先备份并合并旧产物") from None
+
+
 def sync(root: Path = ROOT, *, initialize: bool = False) -> str:
     """Only update owned, unchanged files. Enrollment requires a backed-up, empty target."""
     import fcntl
@@ -125,10 +139,13 @@ def sync(root: Path = ROOT, *, initialize: bool = False) -> str:
         for name, digest in before.items():
             if digest is not None and digest not in (previous.get(name), state[name]):
                 raise HarnessError(f"{name} 存在未托管修改，已保留并停止同步")
-        if previous != state or before != state:
+        changed = previous != state or before != state
+        if changed:
             _validate(*texts, home)
             if any(_digest(p) != before[p.name] for p in targets):
                 raise HarnessError("创作指令在校验期间已变化，已停止同步")
+        _ensure_outputs_link(root, ws)
+        if changed:
             for path, text in zip(targets, texts):
                 if before[path.name] != state[path.name]:
                     _write(path, text, before[path.name])
