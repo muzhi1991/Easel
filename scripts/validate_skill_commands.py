@@ -11,6 +11,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from easel.commands.runtime import ARG_COUNTS, relative_script
+
 SKILLS = ROOT / "skills" / "builtin"
 FENCE_RE = re.compile(r"```(?:bash|sh|shell)\s*\n(.*?)```", re.S)
 OPTION_RE = re.compile(r"(?<!\S)(--[a-zA-Z][a-zA-Z0-9-]*|-[a-zA-Z])")
@@ -31,13 +34,12 @@ def commands(path: Path):
             for index, token in enumerate(tokens[:-1]):
                 if token == "easel" and tokens[index + 1] in {"run", "tool"}:
                     action, *args = tokens[index + 1:]
-                    count = 2 if action == "run" else 1
-                    names = args[:count]
-                    if len(names) != count or not all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", n) for n in names):
-                        yield line, ["skills/INVALID-COMMAND"]
-                    else:
-                        folder = "shared" if count == 1 else "builtin/" + names[0]
-                        yield line, [f"skills/{folder}/scripts/{names[-1]}.py", *args[count:]]
+                    count = ARG_COUNTS[action]
+                    try:
+                        path = relative_script(*reversed(args[:count])) if len(args) >= count else None
+                    except ValueError:
+                        path = None
+                    yield line, [str(path or "skills/INVALID-COMMAND"), *args[count:]]
                     break
                 if token in {"python", "python3"} and tokens[index + 1].endswith(".py"):
                     yield line, tokens[index + 1 :]

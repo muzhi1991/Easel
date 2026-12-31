@@ -106,3 +106,99 @@ def test_protected_skills():
     locked = set(protected(ROOT))
     assert {"skill-wechat-publisher", "skill-xhs-publisher", "skill-my-account", "gzh-design"} <= locked
     assert "copywriting" not in locked
+
+
+def test_skills_root_link_and_foreign_python(tmp_path):
+    from easel.commands.runtime import check_interpreter
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "skills").symlink_to(ROOT / "skills")
+    with pytest.raises(ValueError, match="链接"):
+        script_path(app, "output_paths")
+    (app / "BUILD-INFO.json").touch()
+    with pytest.raises(ValueError, match="解释器"):
+        check_interpreter(app)
+
+
+@pytest.mark.parametrize("case", ["missing", "case", "unicode"])
+def test_upgrade_rejects_invalid_merged_tree(tmp_path, case):
+    old, new = tmp_path / "live", tmp_path / "new"
+    live = bundle(old, "first")
+    prepare(old, None)
+    fresh = bundle(new, "first")
+    if case == "missing":
+        (live / "SKILL.md").unlink()
+    else:
+        a, b = ("Tips.md", "tips.md") if case == "case" else ("Café.md", "Cafe\u0301.md")
+        (live / a).write_text("local")
+        (fresh / b).write_text("remote")
+    with pytest.raises(ValueError, match="冲突"):
+        prepare(new, old)
+    assert not (new / ".easel-baseline").exists()
+    assert (fresh / "SKILL.md").read_text() == "first"
+
+
+def test_lock_requires_verified_profile_state(tmp_path, monkeypatch):
+    from easel.commands.hermes_skills import lock_external
+    app = tmp_path / "app"
+    folder = bundle(app, '---\nname: design\nlayer: "publish" # protected\n---\n')
+    home = tmp_path / "profile"
+    (home / "skills").mkdir(parents=True)
+    (home / "config.yaml").write_text(f"skills:\n  external_dirs: ['{folder.parent}']\n")
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kwargs: calls.append(cmd))
+    with pytest.raises(RuntimeError, match="未全部生效"):
+        lock_external(home, folder.parent, "hermes")
+    assert calls == [["hermes", "--profile", "easel", "curator", "lock", "design"]]
+    (home / "skills/.usage.json").write_text('{"design":{"locked":true}}')
+    lock_external(home, folder.parent, "hermes")
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX user launcher")
+def test_prepared_bundle_writes_and_serves_from_business_cwd(tmp_path):
+    import asyncio
+    import shutil
+    import site
+    import venv
+
+    import httpx
+    from web import app as web
+
+    app, ws = tmp_path / "程序 安装", tmp_path / "业务 空间"
+    bundle(app, "example")
+    for filename in (".easel-instance", ".env"):
+        ws.mkdir(exist_ok=True)
+        (ws / filename).touch()
+    (ws / "outputs").mkdir()
+    shutil.copytree(ROOT / "easel", app / "easel", ignore=shutil.ignore_patterns("__pycache__"))
+    tools = app / "skills/shared/scripts"
+    tools.mkdir(parents=True)
+    shutil.copy2(ROOT / "skills/shared/scripts/output_paths.py", tools)
+    (app / "scripts").mkdir()
+    installer = app / "scripts/prepare_runtime.py"
+    shutil.copy2(ROOT / "scripts/prepare_runtime.py", installer)
+    subprocess.run([sys.executable, str(installer), "--workspace", str(ws)], check=True)
+    # Isolated prefix, no pip or network. Share only installed dependencies.
+    env = app / ".venv"
+    venv.create(env, with_pip=False)
+    packages = next(env.glob("lib/python*/site-packages"))
+    (packages / "fixture.pth").write_text("\n".join([str(app), str(ROOT / "integrations/media-adapters/src"), *site.getsitepackages()]) + "\n")
+    entry = tmp_path / "easel"
+    entry.symlink_to(app / "bin/easel")
+    output = "outputs/新 作品/正文.md"
+    run = lambda *args: subprocess.check_output([str(entry), *args], text=True, cwd=ws)
+    assert str(app) in run("doctor", "--runtime")
+    assert Path(run("tool", "output_paths", output).strip()) == ws / output
+    run("python", "-c", "import sys,easel;from pathlib import Path;"
+        "p=Path(sys.argv[1]);p.parent.mkdir();p.write_text('正文')", output)
+
+    async def preview():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=web.app),
+                                     base_url="http://localhost") as client:
+            response = await client.get("/api/media/新 作品/正文.md")
+            assert response.status_code == 200 and response.content == "正文".encode()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(web, "OUTPUTS_DIR", ws / "outputs")
+        asyncio.run(preview())

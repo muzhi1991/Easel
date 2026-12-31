@@ -1,14 +1,16 @@
 """Safely seed Easel's built-in skills into the dedicated Hermes profile."""
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 import yaml
-from pathlib import Path
 
 from easel.harnesses.base import HarnessError
 from easel.harnesses.commands import hermes_command
@@ -97,7 +99,9 @@ def sync_skills(*, source: Path = SKILLS_DIR, root: Path | None = None) -> tuple
             external = (options.get("skills") or {}).get("external_dirs") or []
             for entry in external:
                 folder = home / Path(os.path.expandvars(entry)).expanduser()
-                if folder.resolve() == source.resolve() or folder.parts[-2:] == ("skills", "builtin"):
+                if folder.resolve() == source.resolve() or any(
+                        (folder / skill.name / "SKILL.md").is_file() for skill in source.iterdir()
+                        if (skill / "SKILL.md").is_file()):
                     raise RuntimeError("已配置外部内置技能，请勿复制同名副本")
         except (AttributeError, OSError, TypeError, yaml.YAMLError) as exc:
             raise RuntimeError("无法确认外部技能配置，已停止复制") from exc
@@ -146,7 +150,47 @@ def sync_skills(*, source: Path = SKILLS_DIR, root: Path | None = None) -> tuple
     return copied, skipped
 
 
+def lock_external(home: Path, source: Path, cli: str) -> None:
+    """Apply content locks after migration and verify Hermes persisted every one."""
+    from easel.commands.skill_updates import protected
+
+    options = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))
+    folders = options["skills"]["external_dirs"]
+    if not any((home / Path(os.path.expandvars(f)).expanduser()).resolve() == source.resolve()
+               for f in folders):
+        raise RuntimeError("当前安装目录未在专属 profile 的外部技能中注册")
+    if any((home / "skills" / p.parent.name).exists() for p in source.glob("*/SKILL.md")):
+        raise RuntimeError("仍存在同名技能副本，请先核对并迁移")
+    names = list(protected(source.parents[1]))
+    if not names:
+        raise RuntimeError("技能保护名单为空")
+    record = home / "skills/.usage.json"
+
+    def missing():
+        usage = json.loads(record.read_text()) if record.exists() else {}
+        return [n for n in names if usage.get(n, {}).get("locked") is not True]
+
+    for name in missing():
+        subprocess.run([cli, "--profile", "easel", "curator", "lock", name],
+                       env=HermesAdapter._profile_env(os.environ), check=True, timeout=30,
+                       capture_output=True)
+    if missing():
+        raise RuntimeError("技能内容锁未全部生效，停止部署")
+    print(f"已核实 {len(names)} 个内置技能的内容锁")
+
+
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lock-external", action="store_true", help="锁定并核对安装目录的受保护技能")
+    args = parser.parse_args()
+    if args.lock_external:
+        try:
+            lock_external(profile_home(), SKILLS_DIR, hermes_command(profile="easel")[0])
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, RuntimeError,
+                subprocess.SubprocessError, yaml.YAMLError) as exc:
+            print(f"技能保护失败（{type(exc).__name__}），请检查 profile、同名副本和内容锁", file=sys.stderr)
+            return 1
+        return 0
     try:
         copied, skipped = sync_skills()
     except (RuntimeError, OSError) as exc:

@@ -39,11 +39,11 @@ easel tool audio_mix mix \
   -o outputs/主题名/final.mp3
 
 # 关闭闪避（纯叠加）
-easel tool audio_mix mix --voice v.mp3 --bgm m.mp3 --no-duck -o out.mp3
+easel tool audio_mix mix --voice v.mp3 --bgm m.mp3 --no-duck -o outputs/主题名/out.mp3
 
 # 旁白 + 定时音效（第 3.5s 一个叮，第 8s 一个 whoosh）
 easel tool audio_mix mix --voice v.mp3 \
-  --sfx ding.wav --sfx-at 3.5 --sfx whoosh.wav --sfx-at 8 -o out.mp3
+  --sfx ding.wav --sfx-at 3.5 --sfx whoosh.wav --sfx-at 8 -o outputs/主题名/out.mp3
 ```
 
 ## 调参

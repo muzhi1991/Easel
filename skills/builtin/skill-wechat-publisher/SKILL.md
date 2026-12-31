@@ -101,7 +101,7 @@ easel run skill-wechat-publisher wechat_api token >/dev/null && echo OK
 
 ### 阶段五：格式转换与排版
 ```bash
-easel run skill-wechat-publisher html_converter article.md --theme refined-blue -o article.html
+easel run skill-wechat-publisher html_converter article.md --theme refined-blue -o outputs/主题名/article.html
 easel run skill-wechat-publisher html_converter article.md --list-themes
 ```
 主题一般由 `publish.py --account` 自动从 yaml 读。15 套主题的推荐表与视觉简介见 [references/themes.md](references/themes.md)，行内标色系统见 [references/inline-markup.md](references/inline-markup.md)。主题预览：`assets/theme-previews/index.html`。

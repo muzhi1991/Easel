@@ -28,7 +28,7 @@ Find the funniest moments in a video, cut them as standalone clips, optionally r
   - `build_ass.py` — opus-style ASS captions from whisper JSON
   - `audio_align.py` — find offset of a sub-clip in a longer source
 
-Working dir: `/tmp/clipify/` (mkdir at start, leave artifacts for debugging).
+Working dir: `outputs/访谈精选/assets/clipify/` (mkdir at start, leave artifacts for debugging).
 
 ---
 
@@ -37,9 +37,9 @@ Working dir: `/tmp/clipify/` (mkdir at start, leave artifacts for debugging).
 ### Step 1 — Find the funniest parts
 
 ```bash
-mkdir -p /tmp/clipify
-ffmpeg -y -i "$VIDEO" -vn -ac 1 -ar 16000 /tmp/clipify/audio.wav
-whisper /tmp/clipify/audio.wav --model tiny.en --word_timestamps True --output_format json --output_dir /tmp/clipify --language en
+mkdir -p outputs/访谈精选/assets/clipify
+ffmpeg -y -i "$VIDEO" -vn -ac 1 -ar 16000 outputs/访谈精选/assets/clipify/audio.wav
+whisper outputs/访谈精选/assets/clipify/audio.wav --model tiny.en --word_timestamps True --output_format json --output_dir outputs/访谈精选/assets/clipify --language en
 ```
 
 Read the resulting JSON (or `.txt`) and pick 3–5 candidate clips. Funny signals to scan for:
@@ -55,7 +55,7 @@ For each candidate, propose: `[start, end, why-it's-funny, suggested title]`. Ai
 ### Step 2 — Trim each chosen clip
 
 ```bash
-ffmpeg -y -ss "$START" -t "$DURATION" -i "$VIDEO" -c copy /tmp/clipify/clip_$N.mp4
+ffmpeg -y -ss "$START" -t "$DURATION" -i "$VIDEO" -c copy outputs/访谈精选/assets/clipify/clip_$N.mp4
 ```
 
 (Use `-c copy` for instant trim. Re-encode only if cuts must be frame-accurate.)
@@ -74,7 +74,7 @@ Skip the question if there's only one face (single-talker clip). For single-talk
 
 #### Step 4a — Pan-between-faces (recommended for fast-cut talking-head dialogue)
 
-1. **Locate the two face ROIs.** Sample one frame: `ffmpeg -ss <middle> -i <clip> -frames:v 1 /tmp/clipify/probe.jpg`. Read it. Eyeball each face's mouth+chin area as `x,y,w,h` in the source's pixel space. (No cv2 needed — camera is static within a clip; one frame is enough.) Verify by drawing boxes:
+1. **Locate the two face ROIs.** Sample one frame: `ffmpeg -ss <middle> -i <clip> -frames:v 1 outputs/访谈精选/assets/clipify/probe.jpg`. Read it. Eyeball each face's mouth+chin area as `x,y,w,h` in the source's pixel space. (No cv2 needed — camera is static within a clip; one frame is enough.) Verify by drawing boxes:
 
    ```bash
    ffmpeg -i probe.jpg -vf "drawbox=x=$LX:y=$LY:w=$LW:h=$LH:color=cyan@0.9:t=4,drawbox=x=$RX:y=$RY:w=$RW:h=$RH:color=magenta@0.9:t=4" verify.jpg
@@ -87,15 +87,15 @@ Skip the question if there's only one face (single-talker clip). For single-talk
    ```bash
    ffmpeg -y -i clip.mp4 -filter_complex "
    [0:v]split=2[a][b];
-   [a]crop=$LW:$LH:$LX:$LY,format=gray,tblend=all_mode=difference,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=/tmp/clipify/L.txt[la];
-   [b]crop=$RW:$RH:$RX:$RY,format=gray,tblend=all_mode=difference,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=/tmp/clipify/R.txt[ra]
+   [a]crop=$LW:$LH:$LX:$LY,format=gray,tblend=all_mode=difference,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=outputs/访谈精选/assets/clipify/L.txt[la];
+   [b]crop=$RW:$RH:$RX:$RY,format=gray,tblend=all_mode=difference,signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG:file=outputs/访谈精选/assets/clipify/R.txt[ra]
    " -map "[la]" -f null - -map "[ra]" -f null -
    ```
 
 3. **Build speaker timeline** (min dwell 1.0s — short interjections merge into the prior speaker):
 
    ```bash
-   easel run clipify analyze /tmp/clipify/L.txt /tmp/clipify/R.txt 1.0 > /tmp/clipify/segments.json
+   easel run clipify analyze outputs/访谈精选/assets/clipify/L.txt outputs/访谈精选/assets/clipify/R.txt 1.0 > outputs/访谈精选/assets/clipify/segments.json
    ```
 
 4. **Pick pan x-coordinates** for a 9:16 vertical strip from the source. With source W=1920 and target W=1080, crop strip width = 608.
@@ -105,11 +105,11 @@ Skip the question if there's only one face (single-talker clip). For single-talk
 5. **Generate the hard-cut x expression and render:**
 
    ```bash
-   EXPR=$(easel run clipify build_pan /tmp/clipify/segments.json $LEFT_X $RIGHT_X)
+   EXPR=$(easel run clipify build_pan outputs/访谈精选/assets/clipify/segments.json $LEFT_X $RIGHT_X)
    ffmpeg -y -i clip.mp4 -filter_complex \
      "[0:v]crop=608:1080:x='$EXPR':y=0,scale=1080:1920:flags=lanczos[v]" \
      -map "[v]" -map 0:a -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p \
-     -c:a aac -b:a 192k /tmp/clipify/clip_panned.mp4
+     -c:a aac -b:a 192k outputs/访谈精选/assets/clipify/clip_panned.mp4
    ```
 
    Source 1920×1080 assumed; for 4K source either downscale first or double all coordinates.
@@ -141,14 +141,14 @@ Else use the preset:
 
 ```bash
 # Re-run whisper on the trimmed clip for accurate timestamps relative to clip start
-whisper /tmp/clipify/clip_panned.mp4 --model tiny.en --word_timestamps True --output_format json --output_dir /tmp/clipify --language en
-easel run clipify build_ass /tmp/clipify/clip_panned.json /tmp/clipify/captions.ass opus
+whisper outputs/访谈精选/assets/clipify/clip_panned.mp4 --model tiny.en --word_timestamps True --output_format json --output_dir outputs/访谈精选/assets/clipify --language en
+easel run clipify build_ass outputs/访谈精选/assets/clipify/clip_panned.json outputs/访谈精选/assets/clipify/captions.ass opus
 ```
 
 Burn captions:
 
 ```bash
-ffmpeg -y -i /tmp/clipify/clip_panned.mp4 -vf "subtitles=/tmp/clipify/captions.ass" \
+ffmpeg -y -i outputs/访谈精选/assets/clipify/clip_panned.mp4 -vf "subtitles=outputs/访谈精选/assets/clipify/captions.ass" \
   -c:v libx264 -preset fast -crf 20 -c:a copy "$OUTPUT.mp4"
 ```
 

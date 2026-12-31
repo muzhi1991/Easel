@@ -309,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    from easel.commands.runtime import check_runtime, execute
+    from easel.commands.runtime import ARG_COUNTS, check_runtime, execute
 
     sub.add_parser("python", help="用 Easel 的解释器执行 Python 参数、脚本或标准输入")
     tool = sub.add_parser("tool", help="执行共享工具")
@@ -319,8 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("script")
     # Python and the scripts own their options, including --help and --.
     tokens = sys.argv[1:] if argv is None else argv
-    if tokens and tokens[0] in ("python", "tool", "run"):
-        count = {"python": 0, "tool": 1, "run": 2}[tokens[0]]
+    if tokens and tokens[0] in ARG_COUNTS:
+        count = ARG_COUNTS[tokens[0]]
         parser.parse_args(tokens[:1 + count])
         return execute(PROJECT_ROOT, tokens[0], tokens[1:])
 

@@ -41,8 +41,8 @@ easel tool audio_viz render -i podcast.mp3 \
   -o outputs/主题名/out.mp4 --mode waves --cover avatar.png --size 1080x1920
 
 # 律动柱状 / 滚动声谱
-easel tool audio_viz render -i song.mp3 -o out.mp4 --mode bars
-easel tool audio_viz render -i song.mp3 -o out.mp4 --mode spectrum
+easel tool audio_viz render -i song.mp3 -o outputs/主题名/out.mp4 --mode bars
+easel tool audio_viz render -i song.mp3 -o outputs/主题名/out.mp4 --mode spectrum
 ```
 
 ## 模式怎么选

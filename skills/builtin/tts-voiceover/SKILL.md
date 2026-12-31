@@ -78,14 +78,14 @@ Edge 专用参数：`--rate +10%`（语速）、`--volume +20%`（音量）、`-
 
 ```bash
 # ① 音频文件内配音 + BGM 混音（配音 1.0 / BGM 0.3）→ 用 audio_mix.py
-easel tool audio_mix mix --voice vo.mp3 --bgm bgm.mp3 \
-  --voice-volume 1.0 --bgm-volume 0.3 -o vo_bgm.mp3
+easel tool audio_mix mix --voice outputs/主题名/vo.mp3 --bgm bgm.mp3 \
+  --voice-volume 1.0 --bgm-volume 0.3 -o outputs/主题名/vo_bgm.mp3
 
 # ② 配音音量归一化到社媒响度（-14 LUFS）
-easel tool audio_ops normalize vo.mp3 -o vo_norm.mp3
+easel tool audio_ops normalize outputs/主题名/vo.mp3 -o outputs/主题名/vo_norm.mp3
 
 # ③ 把配音作为旁白加到视频
-easel tool video_ops bgm -i clip.mp4 -o clip_vo.mp4 \
+easel tool video_ops bgm -i clip.mp4 -o outputs/主题名/clip_vo.mp4 \
   --music vo.mp3 --voice-volume 0.4 --music-volume 1.0 --music-loop-off
 ```
 

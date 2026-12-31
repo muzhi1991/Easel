@@ -5,9 +5,11 @@ from dataclasses import dataclass
 import difflib
 import os
 from pathlib import Path
-import re
 import shutil
 import sys
+import unicodedata
+
+import yaml
 
 BASE = ".easel-baseline"
 SKILLS = Path("skills")
@@ -41,7 +43,7 @@ def _raise_error(error: OSError):
     raise error
 
 
-def same(left: Path | None, right: Path | None) -> bool:
+def same_file_content(left: Path | None, right: Path | None) -> bool:
     return left == right if not (left and right) else left.read_bytes() == right.read_bytes()
 
 
@@ -67,7 +69,7 @@ def changes(root: Path) -> list[Change]:
     before = files(root / BASE)
     local = files(root / SKILLS)
     return [Change(key, before.get(key), local.get(key)) for key in sorted(before.keys() | local.keys())
-            if not same(before.get(key), local.get(key))]
+            if not same_file_content(before.get(key), local.get(key))]
 
 
 def prepare(stage: Path, previous: Path | None) -> None:
@@ -76,27 +78,46 @@ def prepare(stage: Path, previous: Path | None) -> None:
         raise ValueError("请在刚解压的部署包中运行")
     incoming = files(stage / SKILLS)
     edits = changes(previous) if previous else []
-    apply = []
+    pending_edits = []
     conflicts = []
+    # Detect case/Unicode aliases on any host, including Linux builds for macOS.
+    seen = {}
+    for key in [*incoming, *(edit.path for edit in edits if edit.local)]:
+        for prefix in (key, *key.parents):
+            canonical = unicodedata.normalize("NFD", str(prefix)).casefold()
+            if seen.setdefault(canonical, prefix) != prefix:
+                conflicts.append(str(prefix))
     for edit in edits:
         new = incoming.get(edit.path)
-        if same(new, edit.local):
+        if same_file_content(new, edit.local):
             continue
-        if not same(new, edit.before):
-            conflicts.append(str(edit.path))
-        elif edit.path.parts[0] == "builtin" and not (stage / SKILLS / edit.path.parts[0] /
-                                                    edit.path.parts[1] / "SKILL.md").is_file():
+        if not same_file_content(new, edit.before):
             conflicts.append(str(edit.path))
         else:
-            apply.append(edit)
+            pending_edits.append(edit)
+    final = set(incoming)
+    for edit in pending_edits:
+        if edit.local:
+            final.add(edit.path)
+        else:
+            final.discard(edit.path)
+    for path in final:
+        if any(parent in final for parent in path.parents):
+            conflicts.append(str(path))
+        if len(path.parts) >= 3 and path.parts[0] == "builtin":
+            entry = Path(*path.parts[:2], "SKILL.md")
+            if entry not in final:
+                conflicts.append(str(entry))
+    # Never silently remove an entry shipped by the incoming bundle.
+    conflicts.extend(str(key) for key in incoming.keys() - final if key.match("builtin/*/SKILL.md"))
     if conflicts:
-        raise ValueError("新版与本地技能冲突，未写入，请先合并：\n" + "\n".join(conflicts))
+        raise ValueError("新版与本地技能冲突，未写入，请先合并：\n" + "\n".join(sorted(set(conflicts))))
     (stage / BASE).mkdir(mode=0o700)
     for rel, file in incoming.items():
         dest = stage / BASE / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(file, dest)
-    for edit in apply:
+    for edit in pending_edits:
         dest = stage / SKILLS / edit.path
         if edit.local:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -108,8 +129,13 @@ def prepare(stage: Path, previous: Path | None) -> None:
 def protected(root: Path):
     for entry in sorted((root / "skills/builtin").glob("*/SKILL.md")):
         folder = entry.parent
-        header = entry.read_text(encoding="utf-8").partition("---")[2].partition("---")[0]
-        if (re.search(r"(?m)^layer:\s*publish\s*$", header) or folder.name == "skill-my-account"
+        try:
+            _, header, _ = entry.read_text(encoding="utf-8").split("---", 2)
+            metadata = yaml.safe_load(header)
+            layer = metadata["layer"]
+        except (ValueError, KeyError, TypeError, yaml.YAMLError) as exc:
+            raise ValueError(f"无法核对技能保护范围 {entry}") from exc
+        if (layer == "publish" or folder.name in {"skill-my-account", "skill-account-diagnosis"}
                 or (folder / "scripts").is_dir() or (folder / "src").is_dir()):
             yield folder.name
 

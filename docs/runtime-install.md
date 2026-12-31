@@ -23,6 +23,7 @@ easel run gzh-design component_lint
 2. 用独立临时目录解压。第一次只传 --workspace，升级必须传 --previous，指向仍在原位置的旧安装。以下命令用于 macOS 或 Linux，路径变量均为绝对路径。脚本只修改新解压的包，失败时保留旧安装。
 
 ```bash
+set -e
 APP="$HOME/.local/share/easel"
 WS="$HOME/.easel"
 mkdir -p "$HOME/.local/share" "$HOME/.local/bin"
@@ -48,13 +49,12 @@ cd "$WS"
 5. 部署后检查 `easel skills protected` 输出，用当前 profile 的内容锁保护发布、账号和有脚本的技能。保留原有锁。确认 skill_view 实际加载安装目录的文件。锁只能约束引擎工具，不是文件系统权限隔离。每次升级检查新增的保护项。
 
 ```bash
-easel skills protected | while IFS= read -r name; do
-    hermes --profile easel curator lock "$name" || exit 1
-done
-(cd "$APP" && .venv/bin/python -m easel.commands.hermes_workspace)
+set -e
+"$APP/.venv/bin/python" -I -m easel.commands.hermes_skills --lock-external
+"$APP/.venv/bin/python" -I -m easel.commands.hermes_workspace
 ```
 
-6. 核对 LaunchAgent 的 WorkingDirectory 和启动入口均指向 APP 及其 start-web-lan.sh，PATH 有 ~/.local/bin 的展开路径。修改 plist 后用 launchctl bootout 和 bootstrap 重新加载本用户的 Easel 项。检查进程目录、localhost 和 LAN，再从 Web 新建并恢复一轮会话，核对工具、账号拒绝和产物预览。禁止以真实发布作探针。
+6. 核对 LaunchAgent 的 WorkingDirectory 和启动入口均指向 APP 及其 start-web-lan.sh，PATH 有 ~/.local/bin 的展开路径。修改 plist 后用 launchctl bootout 和 bootstrap 重新加载本用户的 Easel 项。检查进程目录、localhost 和 LAN，再从 Web 新建并恢复一轮会话，核对工具、账号拒绝和产物预览。使用 OpenClaw 时还要核对专用网关 /healthz，并跨过一个监测周期再次确认 Web 和网关。禁止以真实发布作探针。
 
 ## 学习成果与回滚
 

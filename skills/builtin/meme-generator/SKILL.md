@@ -39,7 +39,7 @@ easel tool meme_ops make -i react.jpg \
   --caption "当我周一早上打开电脑看到一堆消息"
 
 # 底部黑条白字
-easel tool meme_ops make -i img.jpg -o out.png \
+easel tool meme_ops make -i img.jpg -o outputs/主题名/out.png \
   --layout bottom-bar --caption "这就是生活" --bar-color black --text-color white
 ```
 

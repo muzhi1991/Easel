@@ -45,39 +45,39 @@ layer: produce
 
 ```bash
 # 缩放：按宽/高/百分比，--keep-ratio 在框内等比不拉伸
-easel tool image_ops resize -i in.jpg -o out.jpg --width 1080
-easel tool image_ops resize -i in.jpg -o out.jpg --percent 50
-easel tool image_ops resize -i in.jpg -o out.jpg --width 1080 --height 1440 --keep-ratio
+easel tool image_ops resize -i in.jpg -o outputs/主题名/out.jpg --width 1080
+easel tool image_ops resize -i in.jpg -o outputs/主题名/out.jpg --percent 50
+easel tool image_ops resize -i in.jpg -o outputs/主题名/out.jpg --width 1080 --height 1440 --keep-ratio
 
 # 裁剪：坐标裁 或 居中裁到指定尺寸
-easel tool image_ops crop -i in.jpg -o out.jpg --box 100,50,900,650
-easel tool image_ops crop -i in.jpg -o out.jpg --width 1080 --height 1080
+easel tool image_ops crop -i in.jpg -o outputs/主题名/out.jpg --box 100,50,900,650
+easel tool image_ops crop -i in.jpg -o outputs/主题名/out.jpg --width 1080 --height 1080
 
 # 补边到目标比例（社媒适配核心）：把任意图 pad 成 1:1 / 9:16 / 16:9
-easel tool image_ops pad -i in.jpg -o out.png --ratio 9:16 --background "#ffffff"
-easel tool image_ops pad -i in.jpg -o out.png --ratio 1:1 --background "20,20,30"
+easel tool image_ops pad -i in.jpg -o outputs/主题名/out.png --ratio 9:16 --background "#ffffff"
+easel tool image_ops pad -i in.jpg -o outputs/主题名/out.png --ratio 1:1 --background "20,20,30"
 
 # 格式转换 png/jpg/webp
-easel tool image_ops convert -i in.png -o out.webp --format webp --quality 85
+easel tool image_ops convert -i in.png -o outputs/主题名/out.webp --format webp --quality 85
 
 # 压缩：定质量 或 逼近目标文件大小上限（jpg/webp）
-easel tool image_ops compress -i in.jpg -o out.jpg --quality 80
-easel tool image_ops compress -i in.jpg -o out.jpg --max-kb 200
+easel tool image_ops compress -i in.jpg -o outputs/主题名/out.jpg --quality 80
+easel tool image_ops compress -i in.jpg -o outputs/主题名/out.jpg --max-kb 200
 
 # 水印：文字（位置/透明度/字号/颜色，自动找系统中文字体）或图片（右下角等）
-easel tool image_ops watermark -i in.jpg -o out.png --text "@账号名" --position bottom-right --opacity 0.5 --size 40
-easel tool image_ops watermark -i in.jpg -o out.png --image logo.png --position bottom-right --scale 0.3 --opacity 0.8
+easel tool image_ops watermark -i in.jpg -o outputs/主题名/out.png --text "@账号名" --position bottom-right --opacity 0.5 --size 40
+easel tool image_ops watermark -i in.jpg -o outputs/主题名/out.png --image logo.png --position bottom-right --scale 0.3 --opacity 0.8
 
 # 圆角（输出透明 png）；--radius-percent 50 得圆形
-easel tool image_ops round -i in.jpg -o out.png --radius 60
-easel tool image_ops round -i avatar.jpg -o out.png --radius-percent 50
+easel tool image_ops round -i in.jpg -o outputs/主题名/out.png --radius 60
+easel tool image_ops round -i avatar.jpg -o outputs/主题名/out.png --radius-percent 50
 
 # 多图拼接：横向/纵向/网格 NxM（列x行），--cell-width/height 统一单元格
-easel tool image_ops collage -i a.jpg b.jpg c.jpg -o out.jpg --mode horizontal --gap 12
-easel tool image_ops collage -i 1.jpg 2.jpg 3.jpg 4.jpg -o out.jpg --grid 2x2 --gap 10 --cell-width 540 --cell-height 540
+easel tool image_ops collage -i a.jpg b.jpg c.jpg -o outputs/主题名/out.jpg --mode horizontal --gap 12
+easel tool image_ops collage -i 1.jpg 2.jpg 3.jpg 4.jpg -o outputs/主题名/out.jpg --grid 2x2 --gap 10 --cell-width 540 --cell-height 540
 
 # 缩略图（最长边像素）
-easel tool image_ops thumbnail -i in.jpg -o thumb.jpg --size 256
+easel tool image_ops thumbnail -i in.jpg -o outputs/主题名/thumb.jpg --size 256
 
 # 读图片信息（json：尺寸/格式/比例/大小/透明通道）
 easel tool image_ops info -i in.jpg

@@ -41,14 +41,14 @@ easel tool audio_ops info input.mp3
 # 起止时间
 easel tool audio_ops trim in.mp3 -o outputs/主题名/clip.mp3 --start 00:00:05 --end 00:00:20
 # 起点 + 时长
-easel tool audio_ops trim in.mp3 -o clip.mp3 --start 5 --duration 15
+easel tool audio_ops trim in.mp3 -o outputs/主题名/clip.mp3 --start 5 --duration 15
 ```
 
 ### 2. 转码 convert
 
 ```bash
-easel tool audio_ops convert in.wav -o out.mp3 --bitrate 192k
-easel tool audio_ops convert in.m4a -o out.wav --sample-rate 44100 --channels 2
+easel tool audio_ops convert in.wav -o outputs/主题名/out.mp3 --bitrate 192k
+easel tool audio_ops convert in.m4a -o outputs/主题名/out.wav --sample-rate 44100 --channels 2
 ```
 
 输出格式由扩展名决定（mp3/wav/m4a/aac）。
@@ -56,7 +56,7 @@ easel tool audio_ops convert in.m4a -o out.wav --sample-rate 44100 --channels 2
 ### 3. 音量归一化 normalize
 
 ```bash
-easel tool audio_ops normalize in.mp3 -o out.mp3
+easel tool audio_ops normalize in.mp3 -o outputs/主题名/out.mp3
 ```
 
 默认 loudnorm 到 -14 LUFS / -1.5 dBTP（社媒/播客通用响度）。可用 `--i --tp --lra` 覆盖。
@@ -64,14 +64,14 @@ easel tool audio_ops normalize in.mp3 -o out.mp3
 ### 4. 提取音轨 extract
 
 ```bash
-easel tool audio_ops extract video.mp4 -o audio.m4a
-easel tool audio_ops extract video.mp4 -o audio.aac --copy   # 不重编码，最快
+easel tool audio_ops extract video.mp4 -o outputs/主题名/audio.m4a
+easel tool audio_ops extract video.mp4 -o outputs/主题名/audio.aac --copy   # 不重编码，最快
 ```
 
 ### 5. 拼接 concat
 
 ```bash
-easel tool audio_ops concat a.mp3 b.mp3 c.mp3 -o all.mp3
+easel tool audio_ops concat a.mp3 b.mp3 c.mp3 -o outputs/主题名/all.mp3
 ```
 
 按参数顺序拼接，重编码方式兼容不同采样率/容器。
@@ -79,7 +79,7 @@ easel tool audio_ops concat a.mp3 b.mp3 c.mp3 -o all.mp3
 ### 6. 淡入淡出 fade
 
 ```bash
-easel tool audio_ops fade in.mp3 -o out.mp3 --fade-in 2 --fade-out 3
+easel tool audio_ops fade in.mp3 -o outputs/主题名/out.mp3 --fade-in 2 --fade-out 3
 ```
 
 `--fade-out` 自动定位到结尾前 N 秒。
@@ -87,8 +87,8 @@ easel tool audio_ops fade in.mp3 -o out.mp3 --fade-in 2 --fade-out 3
 ### 7. 变速 speed（保持音高）
 
 ```bash
-easel tool audio_ops speed in.mp3 -o out.mp3 --factor 1.5   # 1.5 倍速
-easel tool audio_ops speed in.mp3 -o out.mp3 --factor 0.8   # 放慢
+easel tool audio_ops speed in.mp3 -o outputs/主题名/out.mp3 --factor 1.5   # 1.5 倍速
+easel tool audio_ops speed in.mp3 -o outputs/主题名/out.mp3 --factor 0.8   # 放慢
 ```
 
 基于 atempo 保音高，超 0.5-2.0 范围自动级联。
@@ -96,7 +96,7 @@ easel tool audio_ops speed in.mp3 -o out.mp3 --factor 0.8   # 放慢
 ### 8. 降噪 denoise（兜底，专项请用 audio-denoise）
 
 ```bash
-easel tool audio_ops denoise in.wav -o out.wav --tier 2
+easel tool audio_ops denoise in.wav -o outputs/主题名/out.wav --tier 2
 ```
 
 ## 与 audio-denoise 的边界
