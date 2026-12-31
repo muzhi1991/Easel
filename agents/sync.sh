@@ -48,9 +48,20 @@ echo "[easel] Syncing to OpenClaw profile: $PROFILE"
 echo "  workspace → $OPENCLAW_WORKSPACE_DST"
 echo ""
 
-# ---- 确保目录存在 ----
-mkdir -p "$OPENCLAW_SKILL_DST"
+# 在改写技能和记忆前确认产物入口。新安装可能还没有项目 outputs。
 mkdir -p "$OPENCLAW_WORKSPACE_DST"
+if ! "$DOCS_ONLY"; then
+    OUTPUTS_LINK="$OPENCLAW_WORKSPACE_DST/outputs"
+    mkdir -p "$PROJECT_ROOT/outputs"
+    if [ ! -e "$OUTPUTS_LINK" ] && [ ! -L "$OUTPUTS_LINK" ]; then
+        ln -s "$PROJECT_ROOT/outputs" "$OUTPUTS_LINK"
+    elif [ ! -L "$OUTPUTS_LINK" ] || [ ! "$OUTPUTS_LINK" -ef "$PROJECT_ROOT/outputs" ]; then
+        echo "[easel] 保留已有的 $OUTPUTS_LINK，已停止同步。请先备份并核对产物，再处理目录或链接冲突。" >&2
+        exit 1
+    fi
+    echo "Outputs: ✓ symlinked → $PROJECT_ROOT/outputs"
+fi
+mkdir -p "$OPENCLAW_SKILL_DST"
 
 # ---- 清理已删除的 SKILL ----
 # 收集源目录中存在的 SKILL 名单，删除 workspace 中多余的
@@ -178,22 +189,6 @@ if ! "$DOCS_ONLY"; then
     ln -s "$PROJECT_ROOT/profiles" "$PROFILE_LINK"
     echo "Profiles: ✓ symlinked → $PROJECT_ROOT/profiles"
 fi
-
-# ---- outputs 目录 symlink ----
-# Agent CWD 是 workspace，SKILL 写 outputs/ 会落到 workspace 内
-# 通过 symlink 让 workspace/outputs/ → 项目 outputs/，产物自动归位
-OUTPUTS_LINK="$OPENCLAW_WORKSPACE_DST/outputs"
-if ! "$DOCS_ONLY"; then
-    if [ -d "$OUTPUTS_LINK" ] && [ ! -L "$OUTPUTS_LINK" ]; then
-    # 真目录残留，搬走内容后删除
-        cp -rn "$OUTPUTS_LINK"/* "$PROJECT_ROOT/outputs/" 2>/dev/null || true
-        rm -rf "$OUTPUTS_LINK"
-    fi
-    rm -f "$OUTPUTS_LINK" 2>/dev/null
-    ln -s "$PROJECT_ROOT/outputs" "$OUTPUTS_LINK"
-    echo "Outputs: ✓ symlinked → $PROJECT_ROOT/outputs"
-fi
-echo ""
 
 # ---- 记录项目根路径（供 workspace 内人工/工具读取；AGENTS.md 另有每轮注入副本） ----
 cat > "$OPENCLAW_WORKSPACE_DST/CONTEXT.md" << CTXEOF
