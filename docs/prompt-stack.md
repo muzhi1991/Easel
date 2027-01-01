@@ -11,10 +11,17 @@ Layer 3: 运行时说明       当前引擎、项目路径与权限（OpenClaw �
 Layer 4: SKILL           被触发时加载 SKILL.md + 按需读取 references/ 下的文件
 ```
 
-> **画像（Profile）如何进入 prompt**：不再写全局 USER.md（会有并发竞态）。CLI 与 Web 统一把画像**作为消息内联**传入，由当前 Agent 按 AGENTS.md 自行读取 `profiles/<X>/` 并凝练。每个请求自包含，无全局文件污染。
-> - **Web / skill**（单轮）：每条消息前缀 `我当前使用的画像是「X」。`（`easel/persona.py:persona_prefix`）。
-> - **CLI `easel chat`**（多轮交互）：选画像后通过所选底座的原有消息通道注入同一前缀，画像随原生 session 历史留存供后续 turn 沿用（超长会话被压缩后可能丢，属已知取舍）。
-> - 三入口的画像逻辑统一收敛到 `easel/persona.py`（`list_personas` / `load_profile_text` / `persona_prefix`）。
+## Hermes 独立工作空间的职责分工
+
+| 来源 | 职责 |
+|---|---|
+| Hermes 原生指令和后台复盘 | 判断是否需要保存或整理共享记忆，选择存储目标，执行记忆与技能复盘。频率和模型由 Hermes 配置控制。 |
+| Easel 固定指令 | 约定哪些信息可跨画像共享、检索历史如何核对归属，以及业务授权边界。 |
+| 画像管理技能 | 用户确认后，更新当前画像的专属文件。 |
+| 每轮 `easel_context` | 传递本次会话实际绑定的画像、目录、记忆文件、账号范围及工具权限。 |
+| 每轮 `easel_reminder` | 提醒遵循当前画像偏好和记忆、核对任务和技能，不重复记忆更新流程或授权条款。 |
+
+Web 和 CLI 通过 `easel/persona.py` 的 `hermes_turn` 组装结构化消息，用户原文单独放在 `user_message`。实际账号由服务端绑定。使用旧消息前缀的入口仍由 `persona_prefix` 提供画像说明。
 
 > **记忆作用域**：Easel 不使用工作区根目录的全局 `MEMORY.md` 承载账号知识。每个会话直接使用绑定画像的 `profiles/<当前画像>/memory.md`。在 [Hermes 独立工作空间](hermes-workspace.md#记忆与历史检索)中，通用模式是默认画像，使用 `profiles/_default/memory.md`。只有明确适用于所有画像的偏好和经验才能进入 Hermes 共享记忆。
 
@@ -35,8 +42,8 @@ Codex 沿用 `developerInstructions`，OpenCode / 通用 ACP 沿用消息前缀�
 
 ### Layer 3 — 运行时说明（半静态）
 OpenClaw 由 `agents/sync.sh` 生成运行时项目根和 CONTEXT.md，换机器后重新同步。
-Codex / OpenCode / ACP 每次从请求构建同源运行时说明，并以实际 Easel 根目录启动原生进程。
-所有引擎跑项目脚本前都从这里确认项目根路径，**先 `cd` 到该目录再跑脚本**。
+Hermes 独立工作空间通过托管的 AGENTS.md 加载固定指令，留在业务工作目录，使用 `easel tool`、`easel run` 和 `easel python`。
+其他原生适配器按请求构建运行时说明，执行项目脚本遵循所选引擎的工作目录约定。
 
 ### Layer 4 — SKILL（按需）
 只有当 SKILL 被触发时才加载。加载顺序：

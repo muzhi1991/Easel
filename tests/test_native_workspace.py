@@ -70,11 +70,11 @@ def test_hermes_shared_memory_and_search_rules(instance):
     config.write_text("memory:\n  nudge_interval: 10\n")
     native.sync(root, initialize=True)
     rules = (ws / "AGENTS.md").read_text()
-    assert "范围不明时不写入共享记忆或技能" in rules
-    assert "经用户确认后用 skill-profile-manager 更新当前画像" in rules
-    assert "后台复盘不写画像" in rules and "profiles/_default/memory.md" in rules
-    assert "通用模式不" not in rules
-    assert "session_search" in rules and "先核实原会话的 easel_context" in rules
+    assert "明确适用于所有画像" in rules and "范围不明的内容不得共享" in rules
+    assert "经用户确认后用 `skill-profile-manager` 增量更新当前画像" in rules
+    assert "后台复盘不写画像" in rules and "通用模式是默认画像" in rules
+    assert "profiles/_default/memory.md" not in rules
+    assert "session_search" in rules and "核对原会话的 easel_context" in rules
     assert "只使用与本轮画像一致的记录" in rules and "禁止检索其他 Hermes profile" in rules
     assert "公开发布、付费和账号变更须明确授权" in rules
     assert config.read_text() == "memory:\n  nudge_interval: 10\n"
@@ -154,7 +154,9 @@ def test_hermes_native_new_and_resume(instance, monkeypatch, selected):
         assert "人工提交" in prompt and f"profiles/{selected or '_default'}/memory.md" in prompt
         assert "当前会话绑定画像：" + (selected or "通用模式（默认画像）") in prompt
         assert "优先遵循该画像的偏好和记忆" in prompt
-        assert "公开发布、付费和账号变更" not in prompt and "后台复盘" not in prompt
+        for fixed_rule in ("公开发布、付费和账号变更", "后台复盘", "skill-profile-manager",
+                           "session_search", "共享记忆", "nudge_interval"):
+            assert fixed_rule not in prompt
         assert prompt.count("<easel_reminder>") == 1
         context = ET.fromstring("<turn>" + prompt + "</turn>").findtext("easel_context")
         assert str(ws / "outputs") in context
