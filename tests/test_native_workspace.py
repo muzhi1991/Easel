@@ -73,6 +73,7 @@ def test_hermes_shared_memory_and_search_rules(instance):
     assert "明确适用于所有画像" in rules and "范围不明的内容不得共享" in rules
     assert "经用户确认后用 `skill-profile-manager` 增量更新当前画像" in rules
     assert "后台复盘不写画像" in rules and "通用模式是默认画像" in rules
+    assert "示例、反例和附录也不得包含画像专属要求" in rules
     assert "profiles/_default/memory.md" not in rules
     assert "session_search" in rules and "核对原会话的 easel_context" in rules
     assert "只使用与本轮画像一致的记录" in rules and "禁止检索其他 Hermes profile" in rules
