@@ -6,6 +6,7 @@ import re
 import sys
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -52,6 +53,9 @@ def parse_upstream(obj: object) -> list[dict]:
             continue
         hot = _pick(item, ("hot", "hot_value", "HotValue", "hotValue", "num", "detail_text")) or _pick(target.get("metrics_area"), ("text",))
         url = _pick(item, ("url", "Url", "link", "mobil_url")) or _pick(target, ("url",))
+        # The Weibo feed appends the raw title, including spaces and query delimiters.
+        if url == f"https://s.weibo.com/weibo?q={title}":
+            url = f"https://s.weibo.com/weibo?q={quote(title, safe='')}"
         match = re.fullmatch(r"https?://api\.zhihu\.com/questions/(\d+)", url)
         if match:
             url = f"https://www.zhihu.com/question/{match.group(1)}"
