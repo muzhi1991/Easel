@@ -16,7 +16,7 @@ Layer 4: SKILL           被触发时加载 SKILL.md + 按需读取 references/ 
 > - **CLI `easel chat`**（多轮交互）：选画像后通过所选底座的原有消息通道注入同一前缀，画像随原生 session 历史留存供后续 turn 沿用（超长会话被压缩后可能丢，属已知取舍）。
 > - 三入口的画像逻辑统一收敛到 `easel/persona.py`（`list_personas` / `load_profile_text` / `persona_prefix`）。
 
-> **记忆作用域**：Easel 不使用任何引擎工作区的全局 `MEMORY.md` 承载账号知识；OpenClaw 的该文件由同步脚本保持为空。账号长期记忆只存放在 `profiles/<当前画像>/memory.md`，每个会话按自身绑定的画像直接读取。通用模式不读取任何画像记忆，也不通过动态改写全局文件切换画像。
+> **记忆作用域**：Easel 不使用工作区根目录的全局 `MEMORY.md` 承载账号知识。每个会话直接使用绑定画像的 `profiles/<当前画像>/memory.md`。在 [Hermes 独立工作空间](hermes-workspace.md#记忆与历史检索)中，通用模式是默认画像，使用 `profiles/_default/memory.md`。只有明确适用于所有画像的偏好和经验才能进入 Hermes 共享记忆。
 
 共享源文件位于 `agents/workspace/`。OpenClaw 沿用 `bash agents/sync.sh` 同步到它的隔离工作区；
 Codex 沿用 `developerInstructions`，OpenCode / 通用 ACP 沿用消息前缀注入方式，加载同一组 Markdown。

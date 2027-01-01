@@ -69,7 +69,7 @@
 
 制作流程：凝练 Profile → 明确主题/规格/风格/受众/红线/输出 → 按 SKILL 产出 → 自检 → 仅失败时返工一次。
 
-- Profile 读取 `identity.md`、`style.md`、`audience.md`、`preferences.md`、`memory.md`；制作层不读 `platforms.md`，并原样遵守 preferences 红线。
+- 自定义画像读取 `identity.md`、`style.md`、`audience.md`、`preferences.md`、`memory.md`。默认画像只读取本轮指定的画像记忆文件。制作层不读 `platforms.md`，并原样遵守 preferences 红线。
 - 一个项目使用 `outputs/<主题>/`；成品放项目目录根，中间素材放其 `assets/`，测试放 `outputs/_scratch/`。
 - 主题必须是人类可读的具体项目名，禁止 `xhs/test/tmp/output`等泛名，禁止在 `outputs/` 根目录散落内容文件。写入前先用 `easel tool output_paths outputs/<主题>/<文件>` 校验；脚本自带该门禁时不重复调用。
 - 制作前明确 SKILL、主题、规格、风格、受众、结构、红线、特殊要求和输出路径；不要只复述用户原话就开工。
@@ -108,10 +108,9 @@ easel run skill-publish-log log record --platform <平台> \
 
 - 用户素材在 `assets/`；明确要求使用时读取并传入制作流程。
 - 对话附件由后端按会话隔离，并在本轮消息中提供唯一的“系统附件清单”。只能使用清单明确列出的路径，禁止扫描、枚举或猜测 `outputs/_inbox/` 中的其他文件。需要纳入项目时把清单文件复制到 `outputs/<项目>/assets/` 后使用，保留 inbox 原件以支持安全重试；不要向用户复述上传过程、附件清单或内部路径。
-- 每个画像是业务目录 `profiles/<画像>/` 下的一组 `identity/style/audience/platforms/preferences/memory.md`，代表一个跨平台人设。
-- 发现、策划、发布、归因读取六维；制作只凝练制作相关维度。未指定画像时走通用模式，可提示指定画像效果更好。
-- 业务目录 `profiles/<当前画像>/memory.md` 是该会话唯一的账号长期记忆；每轮以消息中声明的当前画像为准，不从其他画像推断或借用经验。
-- 工作区根目录的全局 `MEMORY.md` 在 Easel 中不承载用户画像、账号经验或创作红线：不要读取、写入或调用 memory 工具检索它。通用模式不使用任何画像的 `memory.md`。
+- 自定义画像是业务目录 `profiles/<画像>/` 下的一组 `identity/style/audience/platforms/preferences/memory.md`，代表一个跨平台人设。发现、策划、发布、归因读取六维；制作只凝练制作相关维度。
+- 只使用当前会话绑定的画像。需要画像信息时读取本轮指定的画像记忆文件，不从其他画像推断或借用经验。未绑定画像且未提供画像记忆路径时不读写画像记忆。
+- 不读写工作区根目录的全局 `MEMORY.md`，不通过工具检索该文件。引擎原生共享记忆遵循对应运行时的规则。
 - 不得为了切换画像而改写、复制或软链接全局 `MEMORY.md`；并行会话必须各自直接读取所绑定画像目录，避免互相覆盖。
 
 任务结束时，只有出现真正可复用的偏好、红线、制作技巧或效果归因，才凝练 1–3 条并询问是否写入画像：
@@ -120,7 +119,7 @@ easel run skill-publish-log log record --platform <平台> \
 
 1. 给出拟写内容和目标文件（preferences/style/memory）。
 2. 用户同意后调用 `skill-profile-manager` 增量更新，去重合并，不覆盖无关内容。
-3. 用户拒绝、忽略或未指定画像则不写；不记录 Key、token、路径和一次性参数。
+3. 用户拒绝、忽略或会话未绑定画像则不写；不记录 Key、token、路径和一次性参数。
 
 ## 行为边界
 

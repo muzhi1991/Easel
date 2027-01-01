@@ -105,7 +105,7 @@ layer: general
 
 ### memory-update 流程
 
-11. **读取现有记忆**：读取 `profiles/{profile_name}/memory.md`
+11. **读取现有记忆**：按本轮绑定的画像记忆路径读取。默认画像使用 `profiles/_default/memory.md`，自定义画像使用 `profiles/{profile_name}/memory.md`。只在用户确认后更新同一文件。
 12. **格式化新记忆条目**：按以下格式追加
     ```
     ### {日期} — {来源标签}
@@ -129,7 +129,7 @@ layer: general
 
 ### list 流程
 
-21. **扫描 profiles/ 目录**：列出所有子目录（排除 `_template`）
+21. **扫描 profiles/ 目录**：列出自定义画像，排除以下划线开头的内部目录。默认画像显示为「通用模式」，不重复列出 `_default`。
 22. **计算完整度**：检查每个画像的 6 个文件是否有实质内容（非空非模板）
 23. **输出列表**：按完整度排序输出
 
@@ -139,6 +139,7 @@ layer: general
 
 - **有 Profile 上下文时**：默认操作当前激活的画像，edit / memory-update 不需要再指定 profile_name
 - **无 Profile 上下文时**：list 操作展示所有可用画像，其他操作必须显式指定 profile_name
-- **首次使用时**：如果 profiles/ 目录下没有任何画像（只有 _template），自动进入 create 流程
+- **默认画像**：本轮绑定通用模式且指定默认画像记忆文件时，专属偏好和经验均更新该文件。不要另建同名画像，也不要因没有自定义画像而触发创建流程。
+- **首次使用时**：未绑定画像且没有自定义画像时，引导用户创建画像。
 
 > 自研溯源与参考项目见同目录 `EASEL-META.md`。
