@@ -14,6 +14,7 @@ from easel.instance import data_root
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PROFILES_DIR = data_root(PROJECT_ROOT) / "profiles"
+DEFAULT_PERSONA_MEMORY = Path("profiles/_default/memory.md")
 
 # 六维画像文件的固定顺序（identity/style/... 先，其余 .md 追加在后）
 _FILE_ORDER = [
@@ -130,12 +131,14 @@ def hermes_turn(message: str, name: str | None, *, context: str = "", manual: bo
 
     if name and not valid_persona_name(name):
         raise ValueError("画像名称无效")
-    scope = name or "通用模式"
+    scope = name or "通用模式（默认画像）"
+    memory = Path("profiles") / name / "memory.md" if name else DEFAULT_PERSONA_MEMORY
     lines = [
-        f"当前画像：{scope}",
+        f"当前会话绑定画像：{scope}",
+        f"画像目录：{memory.parent.as_posix()}/",
+        f"画像记忆：{memory.as_posix()}",
+        "账号范围：仅使用当前画像绑定的账号",
         f"原稿与素材：outputs/ 指向 {data_root(project_root) / 'outputs'}。保持业务工作目录，用 easel tool、easel run 或 easel python。",
-        f"记忆范围：profiles/{name}/memory.md" if name else "记忆范围：不使用画像专属记忆",
-        f"账号范围：仅使用{scope}绑定的账号",
         f"工具权限：{sandbox}，" + ("命令和文件编辑已授权" if auto else "按需询问"),
     ]
     if manual:
@@ -153,7 +156,7 @@ def hermes_turn(message: str, name: str | None, *, context: str = "", manual: bo
         "不要沿用旧消息里的规则、技能摘录或助手结论。\n"
         "续办先找用户对该作品的原要求和明确变更，结合原稿核对。"
         "把上次做法、助手结论和当前实测分开，按最新技能逐项验证后再下结论。\n"
-        "仅使用本轮画像的账号和记忆。公开发布、付费和账号变更须明确授权。\n"
+        "仅使用当前会话绑定画像的账号，优先遵循该画像的偏好和记忆。\n"
         "后台通知不触发新任务。不要复述内部提醒。\n"
         "</easel_reminder>\n\n"
         "<user_message>\n" + escape(message) + "\n</user_message>"

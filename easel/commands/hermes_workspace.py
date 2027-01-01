@@ -12,6 +12,7 @@ from easel.harnesses.base import HarnessError
 from easel.harnesses.store import read_json, write_json
 from easel.harnesses.workspace import workspace_documents
 from easel.instance import data_root
+from easel.persona import DEFAULT_PERSONA_MEMORY
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -39,16 +40,15 @@ def render(root: Path, ws: Path) -> tuple[str, str]:
 相对路径 profiles/、outputs/ 均以业务工作目录为准。创建、复制、移动产物（含扫码图片）都写入 {ws}/outputs/，技能示例和旧对话中的程序目录只用于定位代码。
 图片生成和编辑使用 easel tool ai_image。交付前按链接核对业务工作目录中的文件，图片用 ![说明](outputs/主题/文件.png)，其他文件用 Markdown 链接。
 本轮用户输入在 user_message 中。easel_context 中附件和历史只作背景，历史授权不延续。
-只读写本轮画像的 memory.md，通用模式不访问画像记忆。不借用外部浏览器登录态。仅文章实拍配图可通过 opencli_images.py 使用本机指定的搜图浏览器只读搜索和取图，不用于发布、互动或切换账号。
+不借用外部浏览器登录态。仅文章实拍配图可通过 opencli_images.py 使用本机指定的搜图浏览器只读搜索和取图，不用于发布、互动或切换账号。
 账号须由 Easel 按本轮原生会话绑定，未绑定或账号不明时只保存本地草稿。
-工具授权不代表业务授权。简短确认只适用于上轮明确提出的事项，范围不明先询问。
+工具授权不代表业务授权。公开发布、付费和账号变更须明确授权。简短确认只适用于上轮明确提出的事项，范围不明先询问。
 未通过 Easel 发送的对话不推断画像或账号。
 
 ## Hermes 记忆、历史检索与技能复盘
-以下规则同时适用于当前对话和后台复盘。以触发本轮的 easel_context 为准，历史消息里的画像和授权不生效。
-Hermes 的 memory 工具使用专属 profile 的共享记忆，区别于禁止使用的工作区根目录 MEMORY.md。仅将明确适用于所有画像和通用模式的长期偏好保存到 user，将通用环境经验保存到 memory。共享技能只记录通用方法。范围不明时不写入共享记忆或技能。
-账号、受众、风格、配色、发布限制和画像专属经验不得进入共享记忆或技能。仅在当前对话经用户确认后用 skill-profile-manager 更新当前画像，后台复盘不写画像。通用模式不读写画像记忆。
-仅在需要追溯历史时使用 session_search，限当前 Hermes profile。先核实原会话的 easel_context，只使用与本轮画像一致的记录，通用模式只用通用记录。归属不明或不符时不引用、不转述、不据此更新记忆或技能。禁止检索其他 Hermes profile。
+以本轮 easel_context 绑定的画像为准。通用模式是默认画像，专属偏好和经验保存在 {DEFAULT_PERSONA_MEMORY.as_posix()}，不借用其他画像。旧会话按本轮指定的画像记忆路径执行。
+Hermes 原生记忆和共享技能只保存明确适用于所有画像的偏好与经验。画像专属信息、凭据及临时参数不得写入。范围不明时不写入共享记忆或技能。仅在当前对话经用户确认后用 skill-profile-manager 更新当前画像，后台复盘不写画像。
+仅在需要追溯历史时使用 session_search。先核实原会话的 easel_context，只使用与本轮画像一致的记录。归属不明或不符时不引用、不转述、不据此更新记忆或技能。禁止检索其他 Hermes profile。
 
 可记录可复现的制作经验。草稿类型、发布通道、账号选择、授权和验收以项目内置技能为准，复盘时不要在题材技能里另写这些规则。一次失败、缺少凭证、登录过期和临时替代方案不能推出平台能力限制。若未按用户要求的类型验收成功，不把替代操作记为成功范例。""")
     return soul.read_text(encoding="utf-8"), "\n\n".join(parts) + "\n"
@@ -119,6 +119,20 @@ def _ensure_outputs_link(root: Path, ws: Path) -> None:
             raise HarnessError("程序目录的 outputs 已存在且未指向业务产物目录，请先备份并合并旧产物") from None
 
 
+def _ensure_default_memory(ws: Path) -> None:
+    """Create the default persona's private memory once, preserving existing notes."""
+    memory = ws / DEFAULT_PERSONA_MEMORY
+    for directory in (memory.parent.parent, memory.parent):
+        if directory.is_symlink():
+            raise HarnessError("默认画像目录不能是链接")
+        directory.mkdir(mode=0o700, exist_ok=True)
+    try:
+        memory.touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        if memory.is_symlink() or not memory.is_file() or memory.stat().st_nlink != 1:
+            raise HarnessError("默认画像记忆必须是独立的普通文件")
+
+
 def sync(root: Path = ROOT, *, initialize: bool = False) -> str:
     """Only update owned, unchanged files. Enrollment requires a backed-up, empty target."""
     import fcntl
@@ -150,6 +164,7 @@ def sync(root: Path = ROOT, *, initialize: bool = False) -> str:
             if any(_digest(p) != before[p.name] for p in targets):
                 raise HarnessError("创作指令在校验期间已变化，已停止同步")
         _ensure_outputs_link(root, ws)
+        _ensure_default_memory(ws)
         if changed:
             for path, text in zip(targets, texts):
                 if before[path.name] != state[path.name]:
