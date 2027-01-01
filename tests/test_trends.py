@@ -34,6 +34,27 @@ def test_builtin_rejects_junk(bad):
     assert builtin.parse_upstream(bad) == []
 
 
+def test_weibo_raw_query_does_not_break_the_entire_feed(monkeypatch):
+    search = "https://s.weibo.com/weibo?q="
+    rows = [
+        {"title": "普通话题", "url": search + "普通话题"},
+        {"title": "A B&C#1", "url": search + "A B&C#1"},
+        {"title": "已编码", "url": search + "A%20B&Refer=top"},
+    ]
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        return {"data": rows}
+
+    monkeypatch.setattr(builtin, "fetch_json", fetch)
+    items = validate_payload(builtin.collect_platform("weibo"))["items"]
+    assert calls == [builtin.SOURCES["weibo"][0]]
+    assert [item["title"] for item in items] == [row["title"] for row in rows]
+    assert items[1]["url"] == search + "A%20B%26C%231"
+    assert items[2]["url"] == rows[2]["url"]
+
+
 @pytest.mark.parametrize("mode", ["exception", "empty", "malformed"])
 def test_builtin_falls_back_and_returns_wire_contract(monkeypatch, mode):
     calls = []
