@@ -63,6 +63,20 @@ def test_independent_instance_and_sync(instance):
         data_root(root)
 
 
+def test_hermes_shared_memory_and_search_rules(instance):
+    root, ws, home = instance
+    config = home / "config.yaml"
+    config.write_text("memory:\n  nudge_interval: 10\n")
+    native.sync(root, initialize=True)
+    rules = (ws / "AGENTS.md").read_text()
+    assert "范围不明时不写入共享记忆或技能" in rules
+    assert "经用户确认后用 skill-profile-manager 更新当前画像" in rules
+    assert "后台复盘不写画像" in rules and "通用模式不读写画像记忆" in rules
+    assert "session_search" in rules and "先核实原会话的 easel_context" in rules
+    assert "通用模式只用通用记录" in rules and "禁止检索其他 Hermes profile" in rules
+    assert config.read_text() == "memory:\n  nudge_interval: 10\n"
+
+
 def test_blocked_rules_do_not_replace_live_files(instance, monkeypatch):
     root, ws, home = instance
     native.sync(root, initialize=True)
