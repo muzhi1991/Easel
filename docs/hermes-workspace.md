@@ -78,11 +78,39 @@ Hermes ACP 创建、恢复会话和查询模型时使用独立工作目录。原
 ### 已有实例启用与回退
 
 1. 确认没有生成、发布或后台复盘任务。用 `hermes --profile easel config path` 核对目标，在仓库外私下备份该 profile 的 config.yaml、memories 和技能，以及业务目录的 AGENTS.md 和 .hermes-instructions.json。按[安装流程](runtime-install.md)更新托管指令，勿直接编辑生成文件。
-2. 只修改该 profile 的现有配置。将 `memory.memory_enabled` 和 `memory.user_profile_enabled` 设为 true，`memory.nudge_interval` 设为 10。从 `agent.disabled_toolsets` 移除 `memory` 和 `session_search`，在 `platform_toolsets.acp` 补入这两项。保留其他工具和配置。本机技能复盘间隔为 30 次工具调用迭代，后台复盘跟随主模型。
+2. 只修改该 profile 的现有配置。将 `memory.memory_enabled` 和 `memory.user_profile_enabled` 设为 true，`memory.nudge_interval` 设为 10。从 `agent.disabled_toolsets` 移除 `memory` 和 `session_search`，在 `platform_toolsets.acp` 补入这两项。保留其他工具和配置。技能复盘保持 `skills.creation_nudge_interval` 为 30，按工具调用迭代计数。核对下文的模型选择，按第 6 步让配置生效。
 3. 在新 ACP 会话检查两项工具。用隔离测试数据分别验证记忆和技能复盘。先保持工具调用少于技能阈值，同一会话累计 10 轮用户消息，检查复盘日志、共享记忆和新会话能否复用通用偏好。主动调用 memory 会重置计数。再用少于 10 轮的制作任务触发技能复盘，检查日志和技能变更。两种复盘可在同一轮合并。
 4. 在隔离实例给默认画像和虚构画像 A、B 保存不同规则，并行工作、恢复旧会话并等延迟复盘完成。分别核对三个画像的记忆文件、新会话、共享记忆和技能。检索时检查来源，历史授权不延续。完成后清理测试实例。
 5. 回退前等生成、发布和后台复盘结束，暂停 Web 写入并备份新增内容。按启用前的备份恢复第 2 步的配置项。本机原值为两个开关关闭、间隔 0、两项工具在禁用列表且不在 ACP 列表。只停用历史检索时只调整两个列表中的 `session_search`。关闭工具不会清除已有数据，按差异核对记忆和技能，保留默认画像文件及新会话。
-6. 需要回退指令时用原版安装重新同步，不要单独覆盖 AGENTS.md，避免与 .hermes-instructions.json 不一致。按[维护流程](fork-maintenance.md)重启 Easel Web，清理空闲 ACP 连接。新建和恢复会话分别检查工具与记忆。托管指令版本变化会在续聊时自动刷新；若仅回退配置且旧会话仍有旧快照，使用 `hermes --profile easel sessions refresh-prompts --session <原生会话ID>` 单独刷新并复核。
+6. 需要回退指令时用原版安装重新同步，不要单独覆盖 AGENTS.md，避免与 .hermes-instructions.json 不一致。启用或回退后按[维护流程](fork-maintenance.md)重启 Easel Web，清理空闲 ACP 连接。新建和恢复会话分别检查工具与记忆。托管指令版本变化会在续聊时自动刷新。仅改配置时，工具列表可能已变化而旧会话仍使用原快照。用 `hermes --profile easel sessions refresh-prompts --session <原生会话ID>` 刷新受影响的会话，下一轮复核。刷新保留历史消息。
+
+### 模型选择与缓存
+
+Hermes 自己决定何时复盘及怎样更新记忆。Easel 在托管指令中限定共享范围，每轮只标明会话画像、路径、账号等当前信息。共享技能中的例子也不能带入画像专属要求。
+
+核对合并后的 `auxiliary.background_review` 和 `logs/agent.log` 中 `bg-review` 的实际模型。默认沿用主模型，有机会复用对话前缀缓存。机器级托管配置（如 `/etc/hermes/config.yaml`）可覆盖 profile 配置。另选模型时，复盘单独构建上下文，不能复用主模型的缓存。复盘自身的后续请求仍可能命中缓存。不要为了一个 profile 改动整机配置。
+
+### 真实模型验收记录（2027-01-01）
+
+使用 Hermes `4f19896848cf` 的原生对话和后台复盘，在独立临时目录加载 Easel 生成的指令、会话绑定与每轮上下文。虚构画像、数据库、共享记忆和技能均与正式实例分开。正式 ACP 另查新建及恢复会话的工具可用性。以下场景直接调用引擎，未经过 Web 页面。
+
+| 场景 | 操作与结果 |
+| --- | --- |
+| 共享偏好 | A 首轮保存专属要求，换进程恢复同一会话，再发 9 轮。第 10 轮要求所有项目先给「交付速览」，前台未调用 memory。后台写入 USER.md。给三个新会话同一份海报任务，不提示摘要，三者均先给摘要。 |
+| 专属记忆与并行 | A 禁红、B 用三角形角标、默认画像用松果。并行发送、恢复旧会话，等待后台复盘结束。核对三个 memory.md 和新会话回复，各自只有对应要求。B 搜索「封面」时结果含多个画像及 easel_context，答复只引用 B。片段缺少归属时应跳过。 |
+| 技能复盘 | 单轮沿链接逐页校对 30 页，找出第 5、17、29 页版本不符。首次同模型复盘曾把禁红写成匿名示例。明确限制技能示例后重测，同模型和跨模型两次都生成通用校稿技能，检查正文及附录，未发现三条专属要求。 |
+| 回退再启用 | 在临时副本关闭两项记忆、设间隔为 0、撤下两项工具。新会话和恢复会话均无两项工具及共享偏好，原文件保留。重新开启后工具恢复，旧会话单独刷新后读到共享偏好。 |
+
+下表是单次复盘的 Hermes 日志计数，包含该次复盘的全部模型请求。主对话用 `glm-5.3-flash`。本机托管配置指定 `gpt-6.3-astra`，另一个隔离环境没有该模型的凭据，Hermes 回退到主模型。输入与缓存读取按日志原字段分别列出，不能直接据此换算费用或推算固定开销。
+
+| 复盘 | 实际模型 | 请求次数 | in | out | cache_read |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 记忆 | glm-5.3-flash | 2 | 1,001 | 387 | 32,320 |
+| 技能 | glm-5.3-flash | 7 | 12,899 | 4,478 | 125,248 |
+| 记忆 | gpt-6.3-astra | 2 | 16,088 | 98 | 15,943 |
+| 技能 | gpt-6.3-astra | 7 | 17,881 | 1,646 | 93,110 |
+
+另一次恢复 B 后，直接检查了后台复盘的系统提示，确认包含共享限制。涉及删除旧条目的变更进入 Hermes 待审批队列，可用 `/memory pending` 核查。验收时要查看实际文件和待审批项，不能只看触发次数。以上结果只覆盖本次样本，共用 profile 仍依赖模型遵守规则。
 
 ## 微信贴图和技能复盘
 
@@ -90,4 +118,4 @@ Hermes ACP 创建、恢复会话和查询模型时使用独立工作目录。原
 
 项目内置技能和托管指令维护发布规则。Hermes 可以学习选题、版式和创作经验，复盘时不应把缺少凭证或一次临时替代方案写成发布限制。需要保护本机微信发布技能副本时，先核对其内容和项目规则一致，再执行 `hermes -p easel curator lock skill-wechat-publisher`。该锁覆盖这一整个技能及附件，普通对话与后台复盘均不能通过 Hermes 改写。它不锁项目源码，也不锁其他技能。手工维护后如需恢复自动改写，使用 `hermes -p easel curator unlock skill-wechat-publisher`。
 
-排查自动学习时，在对应 profile 的 `logs/agent.log` 按时间查 `bg-review` 的实际模型、工具调用和结束状态，对照 `~/.hermes/profiles/easel/skills/.curator_ledger.jsonl` 的会话和变更前后版本，再检查 `.curator_backups/blobs/` 内的内容。日志和备份仅在本地核对，不提交到仓库。未指定 `auxiliary.background_review` 时复盘默认沿用主会话模型。不同会话的做法可能分散在不同技能中。
+排查自动学习时，在对应 profile 的 `logs/agent.log` 按时间查 `bg-review` 的实际模型、工具调用和结束状态，对照 `~/.hermes/profiles/easel/skills/.curator_ledger.jsonl` 的会话和变更前后版本，再检查 `.curator_backups/blobs/` 内的内容。日志和备份仅在本地核对，不提交到仓库。不同会话的做法可能分散在不同技能中。
